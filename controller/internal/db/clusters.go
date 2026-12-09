@@ -273,6 +273,10 @@ func ControlPlaneConfigFromNodePool(np *NodePool) *ControlPlaneConfig {
 			DiskSelectionStrategy:  nicoNodePoolProvider.DiskSelectionStrategy,
 			ConfigProfile:          nicoNodePoolProvider.ConfigProfile,
 			SSHKeyGroupIDs:         nicoNodePoolProvider.SSHKeyGroupIDs,
+			IpxeScript:             nicoNodePoolProvider.IpxeScript,
+			BootstrapFiles:         nicoNodePoolProvider.BootstrapFiles,
+			PreBootstrapCommands:   nicoNodePoolProvider.PreBootstrapCommands,
+			PostBootstrapCommands:  nicoNodePoolProvider.PostBootstrapCommands,
 		})
 	}
 
@@ -389,6 +393,10 @@ func MergeControlPlaneConfigFromNodePools(pools []NodePool) *ControlPlaneConfig 
 			Release:                cfg.Nico.Release,
 			DiskSelectionStrategy:  cfg.Nico.DiskSelectionStrategy,
 			ConfigProfile:          cfg.Nico.ConfigProfile,
+			IpxeScript:             cfg.Nico.IpxeScript,
+			BootstrapFiles:         cfg.Nico.BootstrapFiles,
+			PreBootstrapCommands:   cfg.Nico.PreBootstrapCommands,
+			PostBootstrapCommands:  cfg.Nico.PostBootstrapCommands,
 		})
 	}
 	if cfg.Capi != nil {
