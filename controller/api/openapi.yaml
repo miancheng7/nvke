@@ -58,7 +58,7 @@ info:
     |---|---|
     | Field omitted | Unchanged. |
     | `null` | Rejected with 400. No field is nullable, and `null` does not clear a value. |
-    | `""` (empty string) | Stored as empty for `description` and `systemReservedMemory`. For `kubeReservedMemory`, restores the default. Rejected for `nico.release`. |
+    | `""` (empty string) | Stored as empty for `description` and `systemReservedMemory`. For `kubeReservedMemory`, restores the default. Rejected for `nico.release` unless `nico.ipxeScript` is set in the same request. |
     | `[]` (empty array) | Clears the list. UUID arrays are de-duplicated. |
     | `nico` sub-object | Merged field by field, not replaced. |
 
@@ -113,7 +113,7 @@ tags:
       carries exactly one provider object. `nico` runs the cluster on NVIDIA
       Infra Controller (NICo) bare-metal infrastructure: organization, site
       and VPC at the cluster level; instance type, networking, SSH key groups
-      and release at the control-plane and node pool level. `launchLayer`
+      and bootstrap inputs at the control-plane and node pool level. `launchLayer`
       runs it on LaunchLayer compute: VPC or organization, site and security
       groups at the cluster level; instance type and host OS or VM profile at
       the control-plane and node pool level. A deployment accepts only the
@@ -149,8 +149,8 @@ tags:
 
       - **Size.** `controlPlaneConfig.desiredCount` sets the number of
         control-plane nodes. It is required when you create a cluster.
-      - **Rollouts.** When the control-plane configuration changes (release
-        or Kubernetes version), NVKE compares each control-plane node with the
+      - **Rollouts.** When the control-plane configuration changes (bootstrap
+        inputs, release or Kubernetes version), NVKE compares each control-plane node with the
         desired configuration and replaces drifted nodes. `maxSurge` (0 or 1)
         controls whether a replacement node is added before the old one is
         removed. Progress is reported in `ControlPlaneStatus.rollout` and, per
@@ -167,14 +167,15 @@ tags:
       changed through `PATCH /clusters/{clusterID}`. Its configuration history is
       an ordered list of snapshots of control-plane configuration changes.
 
-      **Releases (`release`).** The OS and first-boot configuration for
-      every node come from a release the Operator supplies to the management
-      plane. Control-plane and node pool requests select them by name in
-      `nico.release`. Changing `release` on a node pool or on the control
-      plane triggers a rollout of the affected nodes to the new release.
+      **Bootstrap inputs.** Each control plane and node pool boots its nodes
+      from `nico.ipxeScript`, with optional `nico.bootstrapFiles`,
+      `nico.preBootstrapCommands` and `nico.postBootstrapCommands`. Changing
+      them on a node pool or on the control plane triggers a rollout of the
+      affected nodes. Selecting a release the Operator supplies to the
+      management plane by name in `nico.release` is deprecated.
   - name: Node pools
     description: |
-      A group of worker nodes sharing an instance type, release and
+      A group of worker nodes sharing an instance type, bootstrap inputs and
       Kubernetes version. Node pool names are unique within a cluster. The
       configuration history of a node pool is an ordered list of snapshots of
       its configuration changes.
@@ -223,8 +224,9 @@ paths:
         provisioning completes.
 
         Returns 400 for, among others: a duplicate cluster name; missing
-        `nico.orgID`, `siteID` or `vpcID`; an unsupported `cniPlugin`; a
-        missing `controlPlaneConfig.nico.release`; a
+        `nico.orgID`, `siteID` or `vpcID`; an unsupported `cniPlugin`; not
+        exactly one of `controlPlaneConfig.nico.ipxeScript` and the deprecated
+        `controlPlaneConfig.nico.release`; a
         control-plane `maxSurge` greater than 1; a pod CIDR too small for the
         requested nodes plus surge; a `controlPlaneVIP` inside the pod or
         service CIDR.
@@ -254,7 +256,12 @@ paths:
                   instanceTypePreference: [1c3e5a7f-9b1d-4f3e-a5c7-e9b1d3f5a7c9]
                   vpcPrefixIDs: [2d4f6b8a-0c2e-4a4f-b6d8-f0c2e4a6b8d0]
                   sshKeyGroupIDs: [3e5a7c9b-1d3f-4b5a-c7e9-a1d3f5b7c9e1]
-                  release: example-ubuntu-24.04-amd64
+                  ipxeScript: |
+                    #!ipxe
+                    chain https://boot.example.com/nvke-node.ipxe
+                  preBootstrapCommands:
+                    - DEBIAN_FRONTEND=noninteractive apt-get install -y nvke-kubeadm-distro-1.33.4
+                    - DEBIAN_FRONTEND=noninteractive apt-get install -y nvke-cni-ovn-images-2.4.2 nvke-cni-ovn-charts-2.4.2
               nodePools:
                 - name: gpu-workers
                   nodeNamePrefix: w
@@ -271,7 +278,12 @@ paths:
                     instanceTypeID: 0d2f4a6c-8e0b-4d2f-9a4c-6e8b0d2f4a6c
                     vpcPrefixIDs: [2d4f6b8a-0c2e-4a4f-b6d8-f0c2e4a6b8d0]
                     sshKeyGroupIDs: [3e5a7c9b-1d3f-4b5a-c7e9-a1d3f5b7c9e1]
-                    release: example-ubuntu-24.04-amd64
+                    ipxeScript: |
+                      #!ipxe
+                      chain https://boot.example.com/nvke-node.ipxe
+                    preBootstrapCommands:
+                      - DEBIAN_FRONTEND=noninteractive apt-get install -y nvke-kubeadm-distro-1.33.4
+                      - DEBIAN_FRONTEND=noninteractive apt-get install -y nvke-cni-ovn-images-2.4.2 nvke-cni-ovn-charts-2.4.2
       responses:
         "201":
           description: Cluster created; provisioning has started
@@ -438,12 +450,14 @@ paths:
                 value:
                   enableOidc: true
               controlPlaneChange:
-                summary: Resize the control plane and move it to a new release
+                summary: Resize the control plane and boot it from a new iPXE script
                 value:
                   controlPlaneConfig:
                     desiredCount: 5
                     nico:
-                      release: example-ubuntu-24.04-amd64-r2
+                      ipxeScript: |
+                        #!ipxe
+                        chain https://boot.example.com/nvke-node-r2.ipxe
       responses:
         "200":
           description: Update accepted
@@ -686,8 +700,8 @@ paths:
         cluster's Kubernetes version.
 
         Returns 400 for, among others: parent cluster not found; a duplicate
-        pool name in the cluster; missing `nico.instanceTypeID`
-        or `nico.release`; not exactly one of
+        pool name in the cluster; missing `nico.instanceTypeID`; not exactly
+        one of `nico.ipxeScript` and the deprecated `nico.release`; not exactly one of
         `subnetIDs` and `vpcPrefixIDs`; a pod CIDR too small for the requested
         nodes.
       requestBody:
@@ -716,7 +730,9 @@ paths:
                 instanceTypeID: 9e8d7c6b-5a4f-4e3d-8c2b-1a0f9e8d7c6b
                 vpcPrefixIDs: [2d4f6b8a-0c2e-4a4f-b6d8-f0c2e4a6b8d0]
                 sshKeyGroupIDs: [3e5a7c9b-1d3f-4b5a-c7e9-a1d3f5b7c9e1]
-                release: example-ubuntu-24.04-amd64
+                ipxeScript: |
+                  #!ipxe
+                  chain https://boot.example.com/nvke-node.ipxe
                 diskSelectionStrategy: largest
       responses:
         "201":
@@ -776,12 +792,13 @@ paths:
       summary: Update a node pool
       operationId: updateNodePool
       description: |
-        All fields are optional. Changes to the Kubernetes version, release
-        or other node configuration create a new NodeSet and roll the pool's
-        nodes to it.
+        All fields are optional. Changes to the Kubernetes version, bootstrap
+        inputs, release or other node configuration create a new NodeSet and
+        roll the pool's nodes to it.
 
         Returns 400 for, among others: sending a field that is fixed at
-        creation (for example `instanceTypeID`); `nico.release: ""`; any update
+        creation (for example `instanceTypeID`); `nico.release: ""` without
+        `nico.ipxeScript`; any update
         to a control-plane node pool, which is configured through the cluster's
         `controlPlaneConfig` instead. That last refusal does not depend on the
         control-plane mutation lock, so retrying later does not help.
@@ -803,11 +820,13 @@ paths:
                   kubernetesVersion: 1.34.2
                   maxSurge: 2
                   recycleBudget: 2
-              newRelease:
-                summary: Move to a new release and restore the default kube-reserved memory
+              newIpxeScript:
+                summary: Boot from a new iPXE script and restore the default kube-reserved memory
                 value:
                   nico:
-                    release: example-ubuntu-24.04-amd64-r2
+                    ipxeScript: |
+                      #!ipxe
+                      chain https://boot.example.com/nvke-node-r2.ipxe
                   kubeReservedMemory: ''
       responses:
         "200":
@@ -3573,10 +3592,10 @@ components:
       additionalProperties: false
       description: |
         NICo settings for a node pool. instanceTypeID is required, and exactly one of
-        subnetIDs and vpcPrefixIDs is required. The pool provisions either from a
-        release or from explicit bootstrap inputs: ipxeScript, with optional
-        bootstrapFiles, preBootstrapCommands and postBootstrapCommands. Exactly
-        one of release and ipxeScript is required.
+        subnetIDs and vpcPrefixIDs is required. The pool provisions from explicit
+        bootstrap inputs: ipxeScript, with optional bootstrapFiles,
+        preBootstrapCommands and postBootstrapCommands; or from a release, which is
+        deprecated. Exactly one of release and ipxeScript is required.
       properties:
         subnetIDs:
           type: array
@@ -3613,7 +3632,10 @@ components:
           description: SSH key groups for node access. Fixed at creation.
         release:
           type: string
-          description: Name of a release the Operator has supplied to the management plane.
+          deprecated: true
+          description: |
+            Deprecated: use `ipxeScript`, with optional `bootstrapFiles`, `preBootstrapCommands` and `postBootstrapCommands`.
+            Name of a release the Operator has supplied to the management plane.
           example: example-ubuntu-24.04-amd64
           x-go-name: Release
           x-go-type-skip-optional-pointer: true
@@ -3652,10 +3674,12 @@ components:
       description: |
         Fields fixed at creation (instanceTypeID, infinibandPartitionID, sshKeyGroupIDs) cannot be
         sent: a request carrying one is rejected with 400. A body echoed from GET must
-        have them stripped. Fields left out keep their current values. To switch from a
-        release to explicit bootstrap inputs, send release as "" with ipxeScript. To
-        switch back, send release with ipxeScript as "" and [] for any bootstrapFiles,
-        preBootstrapCommands and postBootstrapCommands the pool has.
+        have them stripped. Fields left out keep their current values. bootstrapFiles,
+        preBootstrapCommands and postBootstrapCommands require ipxeScript, so a pool on
+        a release rejects them until it switches. To switch from a release to explicit
+        bootstrap inputs, send release as "" with ipxeScript. To switch back to the
+        deprecated release, send release with ipxeScript as "" and [] for any
+        bootstrapFiles, preBootstrapCommands and postBootstrapCommands the pool has.
       properties:
         subnetIDs:
           type: array
@@ -3673,7 +3697,9 @@ components:
           x-go-type-skip-optional-pointer: true
         release:
           type: string
+          deprecated: true
           description: |
+            Deprecated: use `ipxeScript`, with optional `bootstrapFiles`, `preBootstrapCommands` and `postBootstrapCommands`.
             Name of a release. Changing it rolls the pool's nodes to the new release. An
             empty string clears it, which requires ipxeScript in the same request.
           x-go-name: Release
@@ -3732,7 +3758,10 @@ components:
           x-go-type-skip-optional-pointer: true
         release:
           type: string
-          description: Name of a release the Operator has supplied to the management plane.
+          deprecated: true
+          description: |
+            Deprecated: set only when nodes boot from a release.
+            Name of a release the Operator has supplied to the management plane.
           example: example-ubuntu-24.04-amd64
           x-go-name: Release
           x-go-type-skip-optional-pointer: true
@@ -3957,10 +3986,10 @@ components:
       description: |
         NICo settings for the control-plane nodes, as reported on read. Requests use
         NicoControlPlaneProviderCreate and NicoControlPlaneProviderUpdate, which omit
-        the fields that direction cannot set. The control plane provisions either from
-        a release or from explicit bootstrap inputs: ipxeScript, with optional
-        bootstrapFiles, preBootstrapCommands and postBootstrapCommands. Exactly one of
-        a release or bootstrap inputs is provided.
+        the fields that direction cannot set. The control plane provisions from
+        explicit bootstrap inputs: ipxeScript, with optional bootstrapFiles,
+        preBootstrapCommands and postBootstrapCommands; or from a release, which is
+        deprecated. Exactly one of a release or bootstrap inputs is provided.
       properties:
         instanceTypePreference:
           type: array
@@ -3985,7 +4014,10 @@ components:
           x-go-type-skip-optional-pointer: true
         release:
           type: string
-          description: Name of a release the Operator has supplied to the management plane.
+          deprecated: true
+          description: |
+            Deprecated: set only when nodes boot from a release.
+            Name of a release the Operator has supplied to the management plane.
           example: example-ubuntu-24.04-amd64
           x-go-name: Release
           x-go-type-skip-optional-pointer: true
@@ -4031,10 +4063,10 @@ components:
       additionalProperties: false
       description: |
         NICo settings for control-plane nodes at creation. Exactly one of subnetIDs
-        and vpcPrefixIDs is required. The control plane provisions either from a
-        release or from explicit bootstrap inputs: ipxeScript, with optional
-        bootstrapFiles, preBootstrapCommands and postBootstrapCommands. Exactly
-        one of release and ipxeScript is required.
+        and vpcPrefixIDs is required. The control plane provisions from explicit
+        bootstrap inputs: ipxeScript, with optional bootstrapFiles,
+        preBootstrapCommands and postBootstrapCommands; or from a release, which is
+        deprecated. Exactly one of release and ipxeScript is required.
       properties:
         instanceTypePreference:
           type: array
@@ -4059,7 +4091,10 @@ components:
           x-go-type-skip-optional-pointer: true
         release:
           type: string
-          description: Name of a release the Operator has supplied to the management plane.
+          deprecated: true
+          description: |
+            Deprecated: use `ipxeScript`, with optional `bootstrapFiles`, `preBootstrapCommands` and `postBootstrapCommands`.
+            Name of a release the Operator has supplied to the management plane.
           example: example-ubuntu-24.04-amd64
           x-go-name: Release
           x-go-type-skip-optional-pointer: true
@@ -4102,11 +4137,13 @@ components:
       additionalProperties: false
       description: |
         Each field has three states: omitted leaves the stored value, a value replaces
-        it, and an empty value clears it. Clearing a required field is rejected. To
+        it, and an empty value clears it. Clearing a required field is rejected.
+        bootstrapFiles, preBootstrapCommands and postBootstrapCommands require
+        ipxeScript, so a control plane on a release rejects them until it switches. To
         switch from a release to explicit bootstrap inputs, send release as "" with
-        ipxeScript. To switch back, send release with ipxeScript as "" and [] for any
-        bootstrapFiles, preBootstrapCommands and postBootstrapCommands the control
-        plane has.
+        ipxeScript. To switch back to the deprecated release, send release with
+        ipxeScript as "" and [] for any bootstrapFiles, preBootstrapCommands and
+        postBootstrapCommands the control plane has.
       properties:
         instanceTypePreference:
           type: array
@@ -4131,7 +4168,9 @@ components:
           x-go-type-skip-optional-pointer: true
         release:
           type: string
+          deprecated: true
           description: |
+            Deprecated: use `ipxeScript`, with optional `bootstrapFiles`, `preBootstrapCommands` and `postBootstrapCommands`.
             Name of a release. Changing it starts a control-plane rollout. An empty
             string clears it, which requires ipxeScript in the same request.
           x-go-name: Release
