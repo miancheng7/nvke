@@ -1236,7 +1236,9 @@ type NicoControlPlaneProvider struct {
 	// PreBootstrapCommands Commands run in order before the controller's node bootstrap commands.
 	PreBootstrapCommands []string `json:"preBootstrapCommands,omitempty"`
 
-	// Release Name of a release the Operator has supplied to the management plane.
+	// Release Deprecated: use ipxeScript and the bootstrap inputs instead.
+	// Name of a release the Operator has supplied to the management plane.
+	// Deprecated:
 	Release string `json:"release,omitempty"`
 
 	// SSHKeyGroupIDs SSH key groups for node access. Can be updated.
@@ -1274,7 +1276,9 @@ type NicoControlPlaneProviderCreate struct {
 	// PreBootstrapCommands Commands run in order before the controller's node bootstrap commands.
 	PreBootstrapCommands []string `json:"preBootstrapCommands,omitempty"`
 
-	// Release Name of a release the Operator has supplied to the management plane.
+	// Release Deprecated: use ipxeScript and the bootstrap inputs instead.
+	// Name of a release the Operator has supplied to the management plane.
+	// Deprecated:
 	Release string `json:"release,omitempty"`
 
 	// SSHKeyGroupIDs SSH key groups for node access. Can be updated.
@@ -1316,8 +1320,10 @@ type NicoControlPlaneProviderUpdate struct {
 	// node bootstrap commands. Changing it starts a control-plane rollout.
 	PreBootstrapCommands *[]string `json:"preBootstrapCommands,omitempty"`
 
-	// Release Name of a release. Changing it starts a control-plane rollout. An empty
+	// Release Deprecated: use ipxeScript and the bootstrap inputs instead.
+	// Name of a release. Changing it starts a control-plane rollout. An empty
 	// string clears it, which requires ipxeScript in the same request.
+	// Deprecated:
 	Release *string `json:"release,omitempty"`
 
 	// SSHKeyGroupIDs SSH key groups for node access. Can be updated.
@@ -1364,7 +1370,9 @@ type NicoNodePoolProvider struct {
 	// PreBootstrapCommands Commands run in order before the controller's node bootstrap commands.
 	PreBootstrapCommands []string `json:"preBootstrapCommands,omitempty"`
 
-	// Release Name of a release the Operator has supplied to the management plane.
+	// Release Deprecated: use ipxeScript and the bootstrap inputs instead.
+	// Name of a release the Operator has supplied to the management plane.
+	// Deprecated:
 	Release string `json:"release,omitempty"`
 
 	// SSHKeyGroupIDs SSH key groups for node access. Fixed at creation.
@@ -1411,8 +1419,10 @@ type NicoNodePoolProviderUpdate struct {
 	// node bootstrap commands.
 	PreBootstrapCommands *[]string `json:"preBootstrapCommands,omitempty"`
 
-	// Release Name of a release. Changing it rolls the pool's nodes to the new release. An
+	// Release Deprecated: use ipxeScript and the bootstrap inputs instead.
+	// Name of a release. Changing it rolls the pool's nodes to the new release. An
 	// empty string clears it, which requires ipxeScript in the same request.
+	// Deprecated:
 	Release *string `json:"release,omitempty"`
 
 	// SubnetIDs Replaces the list; [] clears it. Subnets, for sites without native networking.
@@ -1458,7 +1468,9 @@ type NicoNodeSetProvider struct {
 	// PreBootstrapCommands Commands run in order before the controller's node bootstrap commands.
 	PreBootstrapCommands []string `json:"preBootstrapCommands,omitempty"`
 
-	// Release Name of a release the Operator has supplied to the management plane.
+	// Release Deprecated: use ipxeScript and the bootstrap inputs instead.
+	// Name of a release the Operator has supplied to the management plane.
+	// Deprecated:
 	Release string `json:"release,omitempty"`
 
 	// SubnetIDs Subnets, for sites without native networking.
