@@ -169,7 +169,9 @@ test-e2e-bootstrap: build
 # nico-sim running on the host, instead of fake hosts being listed in the site
 # spec. Needs everything run.sh does, plus a Go toolchain and gcc to build
 # nico-sim, network access to ghcr.io, and NVKECTL_NVKE_CONTROLLER_IMAGE set to a
-# controller image already in containerd. See e2e/bootstrap/run-nico.sh.
+# controller image already in containerd. The control plane boots from bootstrap
+# inputs; NVKECTL_E2E_NICO_BOOT=release boots it from the deprecated release
+# instead. See e2e/bootstrap/run-nico.sh.
 test-e2e-bootstrap-nico: build
 	./e2e/bootstrap/run-nico.sh
 

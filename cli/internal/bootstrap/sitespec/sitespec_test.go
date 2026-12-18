@@ -1031,6 +1031,15 @@ func makeNico(inv *SiteSpec) {
 	inv.Spire.ExternalAddress = "192.0.2.10"
 }
 
+// makeNicoInputs is makeNico with a control plane that boots from bootstrap
+// inputs instead of a release.
+func makeNicoInputs(inv *SiteSpec) {
+	makeNico(inv)
+	inv.Infra.Nico.ControlPlane.Release = ""
+	inv.Infra.Nico.ControlPlane.IpxeScript = "#!ipxe\nexit"
+	inv.Infra.Nico.Releases = ""
+}
+
 func TestLoadInfrastructureFromEnv(t *testing.T) {
 	t.Setenv("NVKECTL_INFRA_PROVIDER", "nico")
 	// The file lists nodes; the variable asks for nico, so the spec is
@@ -1062,9 +1071,18 @@ func TestValidate_Infrastructure(t *testing.T) {
 			wantErr: "infra.nico is only valid with infra.provider",
 		},
 		{
-			name:    "nico without releases",
+			name:    "nico release without releases",
 			mutate:  func(inv *SiteSpec) { makeNico(inv); inv.Infra.Nico.Releases = "" },
-			wantErr: "infra.nico.releases is required",
+			wantErr: "infra.nico.releases is required with infra.nico.controlPlane.release",
+		},
+		{
+			name:   "nico bootstrap inputs is valid",
+			mutate: makeNicoInputs,
+		},
+		{
+			name:    "nico bootstrap inputs with releases",
+			mutate:  func(inv *SiteSpec) { makeNicoInputs(inv); inv.Infra.Nico.Releases = "releases" },
+			wantErr: "infra.nico.releases is only read with infra.nico.controlPlane.release",
 		},
 		{
 			name:    "nico without a remote",
@@ -1145,7 +1163,13 @@ func TestValidate_NicoInfra(t *testing.T) {
 			func(n *NicoInfra) { n.ControlPlane.SubnetIDs = []openapi_types.UUID{id} },
 			"only one of vpcPrefixIDs and subnetIDs",
 		},
-		{"missing release", func(n *NicoInfra) { n.ControlPlane.Release = "" }, "release is required"},
+		{"neither release nor ipxeScript", func(n *NicoInfra) { n.ControlPlane.Release = "" }, "controlPlane requires ipxeScript"},
+		{"release and ipxeScript", func(n *NicoInfra) { n.ControlPlane.IpxeScript = "#!ipxe" }, "mutually exclusive"},
+		{
+			"release and bootstrap commands",
+			func(n *NicoInfra) { n.ControlPlane.PreBootstrapCommands = []string{"true"} },
+			"mutually exclusive",
+		},
 		{"API name with a slash", func(n *NicoInfra) { n.Remote.APIName = "forge/v2" }, "remote.apiName \"forge/v2\" must be a lowercase name"},
 		{"API name in capitals", func(n *NicoInfra) { n.Remote.APIName = "Forge" }, "remote.apiName \"Forge\" must be a lowercase name"},
 	}
@@ -1238,6 +1262,68 @@ func TestLoad_NicoBlocksAreTheAPIsStructs(t *testing.T) {
 	_, err = Load(writeNicoTemp(t, strings.Replace(nicoYAML, "siteID: 00000000-0000-0000-0000-000000000001", "siteID: not-a-uuid", 1)))
 	if err == nil {
 		t.Error("Load accepted a siteID that is not a UUID")
+	}
+}
+
+// nicoInputsYAML is nicoYAML with a control plane that boots from bootstrap
+// inputs, so it has no release and no releases.
+var nicoInputsYAML = strings.Replace(nicoYAML,
+	"      release: example-os-profile\n      configProfile: example-config-profile\n    releases: releases\n",
+	`      configProfile: example-config-profile
+      ipxeScript: |
+        #!ipxe
+        exit
+      bootstrapFiles:
+        - path: /etc/sysctl.d/60-custom.conf
+          owner: root:root
+          permissions: "0644"
+          content: |
+            net.ipv6.conf.all.disable_ipv6 = 1
+      preBootstrapCommands:
+        - sysctl --system
+      postBootstrapCommands:
+        - echo done
+`, 1)
+
+// TestLoad_NicoBootstrapInputsReachTheAPIStruct: the bootstrap inputs are the
+// API's own fields, so they decode into the control plane's
+// NicoControlPlaneProviderCreate with no site spec field of their own, and the
+// bootstrap check asks for neither the node login nor release manifests.
+func TestLoad_NicoBootstrapInputsReachTheAPIStruct(t *testing.T) {
+	inv, err := Load(writeNicoTemp(t, nicoInputsYAML))
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	cp := inv.Infra.Nico.ControlPlane.NicoControlPlaneProviderCreate
+	if cp.IpxeScript != "#!ipxe\nexit\n" {
+		t.Errorf("ipxeScript = %q", cp.IpxeScript)
+	}
+	owner, permissions := "root:root", "0644"
+	wantFiles := []api.CloudInitFile{{
+		Path:        "/etc/sysctl.d/60-custom.conf",
+		Owner:       &owner,
+		Permissions: &permissions,
+		Content:     "net.ipv6.conf.all.disable_ipv6 = 1\n",
+	}}
+	gotJSON, _ := json.Marshal(cp.BootstrapFiles)
+	wantJSON, _ := json.Marshal(wantFiles)
+	if string(gotJSON) != string(wantJSON) {
+		t.Errorf("bootstrapFiles = %s, want %s", gotJSON, wantJSON)
+	}
+	if len(cp.PreBootstrapCommands) != 1 || cp.PreBootstrapCommands[0] != "sysctl --system" {
+		t.Errorf("preBootstrapCommands = %q", cp.PreBootstrapCommands)
+	}
+	if len(cp.PostBootstrapCommands) != 1 || cp.PostBootstrapCommands[0] != "echo done" {
+		t.Errorf("postBootstrapCommands = %q", cp.PostBootstrapCommands)
+	}
+	if cp.Release != "" || inv.Infra.Nico.Releases != "" || inv.Infra.Nico.UsesRelease() {
+		t.Errorf("release = %q, releases = %q; want neither", cp.Release, inv.Infra.Nico.Releases)
+	}
+
+	t.Setenv(stackconfig.EnvNodeUser, "")
+	t.Setenv(stackconfig.EnvNodePassword, "")
+	if err := inv.ValidateBootstrapReferences(); err != nil {
+		t.Errorf("ValidateBootstrapReferences without a node login = %v, want nil", err)
 	}
 }
 
@@ -1494,7 +1580,10 @@ func TestNicoExampleLoads(t *testing.T) {
 		t.Fatalf("Load: %v", err)
 	}
 	if !inv.IsNico() || inv.ControlPlaneCount() != 3 || inv.Infra.Nico == nil {
-		t.Errorf("example loaded as %+v", inv)
+		t.Fatalf("example loaded as %+v", inv)
+	}
+	if inv.Infra.Nico.UsesRelease() || inv.Infra.Nico.ControlPlane.IpxeScript == "" {
+		t.Errorf("the example must boot from bootstrap inputs, not the deprecated release")
 	}
 }
 

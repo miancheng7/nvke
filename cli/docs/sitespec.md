@@ -63,8 +63,8 @@ is a file `bootstrap site` accepts.
 By default the file lists the hosts (`cluster.nodes`) and the bootstrap builds
 the cluster on them. Setting `infra.provider: nico` swaps that list for
 `infra.nico`: CAPNICo allocates the same number of control-plane machines from
-a NICo site, with the instance types, network, SSH key groups and release the
-block names. Everything else in the
+a NICo site, with the instance types, network, SSH key groups and bootstrap
+inputs the block names. Everything else in the
 file means what it did. [`examples/sitespec-nico.yaml`](https://github.com/dsx-ai-factory/nvke/blob/main/cli/examples/sitespec-nico.yaml)
 is a complete example.
 
@@ -111,9 +111,13 @@ would be a sibling of it, so nothing here changes when one is added.
 | `infra.nico.controlPlane.instanceTypePreference` | UUID list | with `nico` | Ordered; index 0 is the first choice. |
 | `infra.nico.controlPlane.vpcPrefixIDs` / `subnetIDs` | UUID list | with `nico` | Exactly one of the two: native networking or not. |
 | `infra.nico.controlPlane.sshKeyGroupIDs` | UUID list | with `nico` | At least one. |
-| `infra.nico.controlPlane.release` | string | with `nico` | The `ClusterRelease` the nodes boot from, which `infra.nico.releases` must hold. See Release manifests. |
+| `infra.nico.controlPlane.ipxeScript` | string | with `nico`, unless `release` | The iPXE script NICo boots each control-plane machine with. The OS it boots must run cloud-init, which applies the first-boot files and commands. Cannot be combined with `release`. |
+| `infra.nico.controlPlane.bootstrapFiles` | list | no | Files written on first boot, before NVKE's own. Each entry has `path` and `content`, and optional `owner` and `permissions`. Only with `ipxeScript`. |
+| `infra.nico.controlPlane.preBootstrapCommands` | string list | no | Commands run in order on first boot, before NVKE restarts `spire-agent` (unless `--disable-mtls`) and the node agent. Install `nvke-agent`, the SPIRE agent and the Kubernetes packages here if the image does not have them; see SPIRE with NICo nodes. Only with `ipxeScript`. |
+| `infra.nico.controlPlane.postBootstrapCommands` | string list | no | Commands run in order after NVKE restarts the agents. Only with `ipxeScript`. |
+| `infra.nico.controlPlane.release` | string | no | Deprecated: use `ipxeScript` and the bootstrap inputs instead. The `ClusterRelease` the nodes boot from, which `infra.nico.releases` must hold. Cannot be combined with the bootstrap inputs. See Release manifests. |
 | `infra.nico.controlPlane.configProfile` | string | no | A config profile name. The bootstrap controller's profiles directory is empty unless `NVKECTL_NVKE_CONTROLLER_PROFILES_IMAGE` fills it (see Profiles), so by default any name is treated as missing: the controller logs a warning and builds the nodes without that profile's hooks and labels. Leave it unset unless you supply the profiles. |
-| `infra.nico.releases` | path | with `nico` | A file, or a directory of `.yaml`, `.yml` and `.json` files, holding the `MachineImage` and `ClusterRelease` manifests. See below. |
+| `infra.nico.releases` | path | with `release` | Deprecated, with `release`. A file, or a directory of `.yaml`, `.yml` and `.json` files, holding the `MachineImage` and `ClusterRelease` manifests. Refused without `release`. See below. |
 | `spire.externalAddress` | string | with `nico`, unless `--disable-mtls` | IP address or DNS name nodes use to reach the bootstrap host's SPIRE server, on NodePort 30081. It must be a routable unicast IP address without a zone, or a DNS name other than `localhost` or a `*.localhost` name: a loopback, unspecified, link-local or multicast address means nothing from a node. See below. |
 
 The NICo token is not a field: see NICo credentials below.
@@ -135,11 +139,24 @@ bootstrap SPIRE server reads (the `tpm-pubhashes` ConfigMap in `spire-server`).
 A node attests once that entry has synced into the SPIRE pod, which can take up
 to about a minute; its agent retries until then.
 
-CWE passes the SPIRE server's address to each node's user data template, so it
-has to be one a node can reach before any cluster exists. Set
-`spire.externalAddress` to the address of the host running the bootstrap, as
-seen from the network the nodes are created on. The bootstrap publishes the
-server there on NodePort 30081.
+CWE puts the SPIRE server's address in each node's user data, so it has to be
+one a node can reach before any cluster exists. Set `spire.externalAddress` to
+the address of the host running the bootstrap, as seen from the network the
+nodes are created on. The bootstrap publishes the server there on NodePort
+30081.
+
+With the bootstrap inputs, CWE writes the SPIRE agent's configuration,
+`/etc/spire-agent/agent.conf`, and the bootstrap SPIRE server's trust bundle
+into the user data itself, pointed at `spire.externalAddress` on port 30081,
+and restarts `spire-agent` after `preBootstrapCommands`. It installs nothing.
+The configuration it writes expects what the
+[reference node OS image](../../os-image/SPEC.md) provides, so the image or
+`preBootstrapCommands` must install it: the `spire-agent` service, the TPM
+attestor plugin at `/usr/local/lib/spire-agent/tpm_attestor_agent`, and the
+plugin's checksum as `TPM_PLUGIN_CHECKSUM` in
+`/etc/spire-agent/spire-agent.env`, which the service reads.
+
+#### With a release (deprecated)
 
 The values reach a node only if the `ClusterRelease` in `infra.nico.releases`
 writes them: its `userDataTemplate` must carry the SPIRE `write_files` block in
@@ -223,16 +240,20 @@ bootstrap calls the site's Kubernetes API to write the kubeconfig, so the host
 must also reach the control-plane endpoint, `cluster.controlPlaneVIP` or the
 node's address, on port 6443.
 
-The node login comes from `NVKECTL_NODE_USER` and `NVKECTL_NODE_PASSWORD`, the
-same variables the controller stack install reads, so it is not in the site
-spec. The bootstrap puts it in a `dgxc-tenant-credentials` Secret in the
-controller's namespace and points the controller chart at it
-(`secrets.dgxcTenantCredSecretName`); without it the controller fails every
-node's user-data rendering and no node is created.
+With the deprecated `release`, the controller renders a node login into the
+release's template. It comes from `NVKECTL_NODE_USER` and
+`NVKECTL_NODE_PASSWORD`, the same variables the controller stack install reads,
+so it is not in the site spec. The bootstrap puts it in a
+`dgxc-tenant-credentials` Secret in the controller's namespace and points the
+controller chart at it (`secrets.dgxcTenantCredSecretName`); without it the
+controller fails every node's user-data rendering and no node is created. The
+bootstrap inputs do not use the login, so with them the bootstrap neither reads
+the variables nor creates the Secret.
 
 ### Release manifests
 
-With `nico` the controller resolves `infra.nico.controlPlane.release` from
+This section applies only to the deprecated `infra.nico.controlPlane.release`.
+The controller resolves `infra.nico.controlPlane.release` from
 its own API: a `ClusterRelease` of that name and the `MachineImage` it names.
 The bootstrap controller starts with neither, so `infra.nico.releases` points at
 the manifests, written as in
@@ -312,8 +333,9 @@ architecture is in neither file: the install reads it from the cluster.
 `nvkectl validate sitespec -f sitespec.yaml` checks the file the way
 `bootstrap site` reads it and prints `valid`. With `nico`, what only the
 bootstrap host holds, the file `NVKECTL_NICO_CREDENTIALS` names, the release
-manifests, the node login in `NVKECTL_NODE_USER` and `NVKECTL_NODE_PASSWORD`,
-`spire.externalAddress` and the https check on `infra.nico.remote.endpoint`,
+manifests and the node login in `NVKECTL_NODE_USER` and `NVKECTL_NODE_PASSWORD`
+(both with `release` only), `spire.externalAddress` and the https check on
+`infra.nico.remote.endpoint`,
 is reported without failing, because the install runs the command
 on the site node, which does not hold them. `--bootstrap-only` fails on them,
 so a file it passes is one `bootstrap site` accepts on this host; pass
@@ -345,19 +367,24 @@ so a file it passes is one `bootstrap site` accepts on this host; pass
   stack install is refused, and the VIP cannot be added once the site cluster
   exists, because kube-vip is set up only when the cluster is created with one.
   `bootstrap site` and `validate sitespec` warn about it.
-- With `nico`: `infra.nico` (its `orgID`, `remote`, `controlPlane` and
-  `releases`) is required, and the files it names, and the file
-  `NVKECTL_NICO_CREDENTIALS` names, must exist when the bootstrap runs
-  (`bootstrap site` and `validate sitespec --bootstrap-only` check;
-  `validate sitespec` without the flag reports them; `render deploy-path` does
-  not read them). `NVKECTL_NODE_USER` and `NVKECTL_NODE_PASSWORD` must be set,
-  and hold no quote, backslash or control character, for the same two
-  commands; the stack install reads them too. With `provisioned` `infra.nico`
-  is rejected. `spire.externalAddress` is required with `nico` unless
-  `--disable-mtls`, which `bootstrap site` and
-  `validate sitespec --bootstrap-only` both check. Pass `--disable-mtls` to
-  `validate sitespec` as you will to `bootstrap site`, and the file is checked
-  as that run would: `spire.externalAddress` is not required.
+- `infra.nico` is rejected with `provisioned`. With `nico`:
+  - `infra.nico.orgID`, `infra.nico.remote` and `infra.nico.controlPlane` are
+    required.
+  - The control plane boots one of two ways. Use one, not both:
+    - **Bootstrap inputs:** set `ipxeScript`, and optionally `bootstrapFiles`,
+      `preBootstrapCommands` and `postBootstrapCommands`.
+    - **Release (deprecated):** set `release` and `infra.nico.releases`, and
+      set `NVKECTL_NODE_USER` and `NVKECTL_NODE_PASSWORD`. Neither variable may
+      hold a quote, a backslash or a control character.
+  - `spire.externalAddress` is required unless you pass `--disable-mtls`.
+  - What only the bootstrap host has is checked by `bootstrap site` and
+    `validate sitespec --bootstrap-only`: the file `NVKECTL_NICO_CREDENTIALS`
+    names, `spire.externalAddress`, and with a release the node login and the
+    `infra.nico.releases` files. `validate sitespec` without the flag reports
+    problems with them but still passes, and `render deploy-path` does not
+    read them.
+  - Pass `--disable-mtls` to `validate sitespec` whenever you pass it to
+    `bootstrap site`, so the file is checked the same way.
 
 For development, pass `--allow-control-plane-without-vip` to both
 `nvkectl validate sitespec` and `nvkectl bootstrap site` to permit a multi-node
@@ -607,7 +634,7 @@ values are never logged or printed.
 |---|---|---|
 | `NVKECTL_SPIRE_CA_CERT_FILE`, `NVKECTL_SPIRE_CA_KEY_FILE` | `bootstrap site`, `validate sitespec`, the stack install | Paths to the SPIRE CA certificate and its private key. Required with `spire.upstreamCA: true`, refused without it. See "The SPIRE CA". |
 | `NVKECTL_NICO_TOKEN` | the stack install | NICo API token. |
-| `NVKECTL_NODE_USER` | `bootstrap site` (with `nico`), `validate sitespec --bootstrap-only`, the stack install | Login account rendered into every node's cloud-init: the site's nodes with `nico`, and every tenant node. Both refuse a quote, a backslash or a control character. |
-| `NVKECTL_NODE_PASSWORD` | `bootstrap site` (with `nico`), `validate sitespec --bootstrap-only`, the stack install | Password for `NVKECTL_NODE_USER`. |
+| `NVKECTL_NODE_USER` | `bootstrap site` and `validate sitespec --bootstrap-only` (with `nico` and the deprecated `release`), the stack install | Login account rendered into a release's cloud-init: the site's nodes with `nico` and `release`, and tenant nodes that boot from a release. Both refuse a quote, a backslash or a control character. |
+| `NVKECTL_NODE_PASSWORD` | `bootstrap site` and `validate sitespec --bootstrap-only` (with `nico` and the deprecated `release`), the stack install | Password for `NVKECTL_NODE_USER`. |
 | `NVKECTL_NICO_CREDENTIALS` | `bootstrap site` (with `nico`), `validate sitespec --bootstrap-only` | Path to the file holding the NICo token the bootstrap's CAPNICo uses. Not `NVKECTL_NICO_TOKEN`, which is the finished management cluster's token. See "NICo credentials". |
 | `NVKECTL_DATABASE_PASSWORD` | the stack install | Postgres password the controller and Temporal share. Keep it: every install of the same site needs the same value. |

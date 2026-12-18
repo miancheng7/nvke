@@ -193,16 +193,39 @@ func TestValidateSiteSpec_NicoOneNodeWithoutVIP(t *testing.T) {
 	}
 }
 
-// TestValidateSiteSpec_ReportsBootstrapProblemsTogether: a missing SPIRE address
-// does not hide what else only the bootstrap host holds, so one run lists both,
-// and --disable-mtls is offered for the address alone.
-func TestValidateSiteSpec_ReportsBootstrapProblemsTogether(t *testing.T) {
+// nicoReleaseExample returns cli/examples/sitespec-nico.yaml switched to the
+// deprecated alternative its comments describe: the bootstrap inputs removed and
+// controlPlane.release and releases uncommented.
+func nicoReleaseExample(t *testing.T) string {
+	t.Helper()
 	example, err := os.ReadFile(filepath.Join("..", "..", "examples", "sitespec-nico.yaml"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	text := strings.Replace(string(example), `  externalAddress: "192.0.2.10"`, "", 1)
-	if text == string(example) {
+	text := string(example)
+	start := strings.Index(text, "      ipxeScript: |\n")
+	end := strings.Index(text, "      # Optional. Run on first boot after NVKE restarts the agents.\n")
+	if start < 0 || end < start {
+		t.Fatal("the example's bootstrap inputs moved; update nicoReleaseExample")
+	}
+	text = text[:start] + text[end:]
+	for _, line := range []string{`release: "example-ubuntu-24.04-amd64"`, `releases: "bootstrap-releases"`} {
+		uncommented := strings.Replace(text, "# "+line, line, 1)
+		if uncommented == text {
+			t.Fatalf("the example no longer comments %q; update nicoReleaseExample", line)
+		}
+		text = uncommented
+	}
+	return text
+}
+
+// TestValidateSiteSpec_ReportsBootstrapProblemsTogether: a missing SPIRE address
+// does not hide what else only the bootstrap host holds, so one run lists both,
+// and --disable-mtls is offered for the address alone.
+func TestValidateSiteSpec_ReportsBootstrapProblemsTogether(t *testing.T) {
+	example := nicoReleaseExample(t)
+	text := strings.Replace(example, `  externalAddress: "192.0.2.10"`, "", 1)
+	if text == example {
 		t.Fatal("the example no longer sets spire.externalAddress; update this test")
 	}
 	path := filepath.Join(t.TempDir(), "sitespec.yaml")
@@ -212,7 +235,7 @@ func TestValidateSiteSpec_ReportsBootstrapProblemsTogether(t *testing.T) {
 	t.Setenv("NVKECTL_NICO_CREDENTIALS", "")
 
 	var out strings.Builder
-	err = runValidateSiteSpec(&out, &validateSiteSpecOptions{siteSpec: path, bootstrapOnly: true})
+	err := runValidateSiteSpec(&out, &validateSiteSpecOptions{siteSpec: path, bootstrapOnly: true})
 	if err == nil {
 		t.Fatalf("--bootstrap-only passed:\n%s", out.String())
 	}
@@ -233,13 +256,10 @@ func TestValidateSiteSpec_ReportsBootstrapProblemsTogether(t *testing.T) {
 // was; releases/ itself is refused before any Kind cluster exists.
 func TestValidateSiteSpec_NicoExampleWithTheDocumentedReleases(t *testing.T) {
 	examples := filepath.Join("..", "..", "examples")
-	example, err := os.ReadFile(filepath.Join(examples, "sitespec-nico.yaml"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	example := nicoReleaseExample(t)
 	dir := t.TempDir()
 	path := filepath.Join(dir, "sitespec.yaml")
-	if err := os.WriteFile(path, example, 0o600); err != nil {
+	if err := os.WriteFile(path, []byte(example), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"nico.token"} {
@@ -291,8 +311,8 @@ func TestValidateSiteSpec_NicoExampleWithTheDocumentedReleases(t *testing.T) {
 	}
 
 	// The request documents themselves cannot be applied, and are refused.
-	text := strings.Replace(string(example), `releases: "bootstrap-releases"`, `releases: "releases"`, 1)
-	if text == string(example) {
+	text := strings.Replace(example, `releases: "bootstrap-releases"`, `releases: "releases"`, 1)
+	if text == example {
 		t.Fatal("the example no longer names bootstrap-releases; update this test")
 	}
 	requestsSpec := filepath.Join(dir, "sitespec-requests.yaml")
@@ -310,20 +330,31 @@ func TestValidateSiteSpec_NicoExampleWithTheDocumentedReleases(t *testing.T) {
 // the bootstrap reads are no longer checked when the spec loads, so validate
 // checks them itself, and a nico spec without them is not ready to bootstrap.
 func TestValidateSiteSpec_BootstrapFilesAreCheckedInTheBootstrapSection(t *testing.T) {
-	example, err := os.ReadFile("../../examples/sitespec-nico.yaml")
-	if err != nil {
-		t.Fatal(err)
-	}
-	path := filepath.Join(t.TempDir(), "sitespec.yaml")
-	if err := os.WriteFile(path, example, 0o600); err != nil {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "sitespec.yaml")
+	if err := os.WriteFile(path, []byte(nicoReleaseExample(t)), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("NVKECTL_NICO_CREDENTIALS", "")
 	t.Setenv("NVKECTL_NODE_USER", "")
 	var out strings.Builder
-	err = runValidateSiteSpec(&out, &validateSiteSpecOptions{siteSpec: path, bootstrapOnly: true})
+	err := runValidateSiteSpec(&out, &validateSiteSpecOptions{siteSpec: path, bootstrapOnly: true})
 	if err == nil || !strings.Contains(err.Error(), "NVKECTL_NICO_CREDENTIALS must name") || !strings.Contains(err.Error(), "NVKECTL_NODE_USER is not set") || out.Len() != 0 {
 		t.Fatalf("err = %v, stdout %q; want the credentials variable and the missing files in the error", err, out.String())
+	}
+
+	// The bootstrap inputs the example uses read no node login.
+	example, err := os.ReadFile(filepath.Join("..", "..", "examples", "sitespec-nico.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, example, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	err = runValidateSiteSpec(&out, &validateSiteSpecOptions{siteSpec: path, bootstrapOnly: true})
+	if err == nil || !strings.Contains(err.Error(), "NVKECTL_NICO_CREDENTIALS must name") || strings.Contains(err.Error(), "NVKECTL_NODE_USER") {
+		t.Fatalf("bootstrap inputs: err = %v; want the credentials variable and no node login in the error", err)
 	}
 }
 

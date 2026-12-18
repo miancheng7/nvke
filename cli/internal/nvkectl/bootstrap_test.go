@@ -2476,7 +2476,8 @@ func TestNvkeImages(t *testing.T) {
 
 // TestCWEDeployConfig_NicoTenantLoginAndReleases: the controller config carries
 // the tenant login, read from NVKECTL_NODE_USER and NVKECTL_NODE_PASSWORD, and the release
-// manifests' path resolved from the site spec, for the nico provider only.
+// manifests' path resolved from the site spec, for a nico control plane that
+// boots from a release only.
 func TestCWEDeployConfig_NicoTenantLoginAndReleases(t *testing.T) {
 	dir := t.TempDir()
 	for _, name := range []string{"nico.token"} {
@@ -2499,8 +2500,11 @@ func TestCWEDeployConfig_NicoTenantLoginAndReleases(t *testing.T) {
 		Infra: sitespec.Infra{
 			Provider: sitespec.ProviderNico,
 			Nico: &sitespec.NicoInfra{
-				OrgID:    "o",
-				Remote:   &sitespec.NicoRemote{Endpoint: "https://nico.example"},
+				OrgID:  "o",
+				Remote: &sitespec.NicoRemote{Endpoint: "https://nico.example"},
+				ControlPlane: sitespec.NicoControlPlane{
+					NicoControlPlaneProviderCreate: api.NicoControlPlaneProviderCreate{Release: "example-os-profile"},
+				},
 				Releases: filepath.Join(dir, "releases"),
 			},
 		},
@@ -2520,6 +2524,15 @@ func TestCWEDeployConfig_NicoTenantLoginAndReleases(t *testing.T) {
 	if _, err := cweDeployConfig(nico, "c", true, "", ""); err == nil || !strings.Contains(err.Error(), stackconfig.EnvNodePassword) {
 		t.Errorf("unset node password: err = %v, want %s", err, stackconfig.EnvNodePassword)
 	}
+
+	t.Setenv(stackconfig.EnvNodeUser, "")
+	nico.Infra.Nico.ControlPlane.Release = ""
+	nico.Infra.Nico.ControlPlane.IpxeScript = "#!ipxe\nexit"
+	nico.Infra.Nico.Releases = ""
+	cfg, err = cweDeployConfig(nico, "c", true, "", "")
+	if err != nil || cfg.DGXCTenant != (controllerdeploy.TenantLogin{}) || cfg.ReleasesPath != "" {
+		t.Errorf("bootstrap inputs: %+v, %v; want no tenant login or releases, and no node login read", cfg, err)
+	}
 }
 
 // TestDumpSiteSpecNamesTheNicoControlPlaneAsDocumented: the block embeds the
@@ -2535,13 +2548,17 @@ func TestDumpSiteSpecNamesTheNicoControlPlaneAsDocumented(t *testing.T) {
 		t.Fatalf("dumpSiteSpec: %v", err)
 	}
 	out := buf.String()
-	for _, want := range []string{"count: 3", "instanceTypePreference:", "vpcPrefixIDs:", "sshKeyGroupIDs:", "release: example-ubuntu-24.04-amd64"} {
+	for _, want := range []string{"count: 3", "instanceTypePreference:", "vpcPrefixIDs:", "sshKeyGroupIDs:", "ipxeScript:", "preBootstrapCommands:"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("the dump lacks %q:\n%s", want, out)
 		}
 	}
-	// The example sets vpcPrefixIDs and no subnetIDs, and leaves configProfile out.
-	for _, reject := range []string{"sshkeygroupids", "vpcprefixids", "instancetypepreference", "configprofile", "subnetids", "subnetIDs", "configProfile"} {
+	// The example sets vpcPrefixIDs and no subnetIDs, and leaves configProfile
+	// and the deprecated release out.
+	for _, reject := range []string{
+		"sshkeygroupids", "vpcprefixids", "instancetypepreference", "configprofile", "subnetids", "subnetIDs", "configProfile",
+		"ipxescript", "prebootstrapcommands", "release:", "releases:",
+	} {
 		if strings.Contains(out, reject) {
 			t.Errorf("the dump has %q, which is lower-cased or unset:\n%s", reject, out)
 		}

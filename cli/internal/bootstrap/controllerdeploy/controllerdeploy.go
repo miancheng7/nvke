@@ -325,15 +325,17 @@ type Config struct {
 	// with NicoInfrastructure. Bootstrap NICo only; not the tenant-cluster NICo.
 	CAPNICo CAPNICoAccess
 
-	// DGXCTenant is the login the controller renders into the cloud-init of
-	// every node CAPNICo creates. Required with NicoInfrastructure: the
-	// controller refuses to render user data without it.
+	// DGXCTenant is the login the controller renders into a release's
+	// cloud-init template. Required with ReleasesPath: the controller refuses
+	// to render a release without it. Unused, and empty, when the control
+	// plane boots from bootstrap inputs.
 	DGXCTenant TenantLogin
 
 	// ReleasesPath is a file or directory of MachineImage and ClusterRelease
 	// manifests applied to the cluster once the controller's CRDs exist. The
 	// controller resolves the control plane's release from them when it
-	// creates the first node. Required with NicoInfrastructure.
+	// creates the first node. Empty when the control plane boots from
+	// bootstrap inputs.
 	ReleasesPath string
 
 	// CAPNICoImage, when set, replaces the image the embedded CAPNICo manifest
@@ -507,13 +509,9 @@ func (e *Engine) Deploy(ctx context.Context, kubeconfigPath string, cfg Config) 
 			"nodes created by CAPNICo read the SPIRE server's address from their userdata, " +
 			"and the in-cluster name does not reach them")
 	}
-	if cfg.NicoInfrastructure && (cfg.DGXCTenant.User == "" || cfg.DGXCTenant.Password == "") {
-		return errors.New("controllerdeploy: Config.DGXCTenant is required with NicoInfrastructure; " +
-			"the controller refuses to render a node's user data without DGXC_TENANT_USER and DGXC_TENANT_PASSWORD")
-	}
-	if cfg.NicoInfrastructure && cfg.ReleasesPath == "" {
-		return errors.New("controllerdeploy: Config.ReleasesPath is required with NicoInfrastructure; " +
-			"the controller cannot resolve the control plane's release without the release manifests")
+	if cfg.ReleasesPath != "" && (cfg.DGXCTenant.User == "" || cfg.DGXCTenant.Password == "") {
+		return errors.New("controllerdeploy: Config.DGXCTenant is required with Config.ReleasesPath; " +
+			"the controller refuses to render a release's user data without DGXC_TENANT_USER and DGXC_TENANT_PASSWORD")
 	}
 	if cfg.ProvisionedProviderImage == "" && !cfg.NicoInfrastructure {
 		return errors.New("controllerdeploy: Config.ProvisionedProviderImage is required; the CAPI " +
@@ -730,7 +728,7 @@ func (e *Engine) Deploy(ctx context.Context, kubeconfigPath string, cfg Config) 
 
 	// The Secret has to exist before the controller's pod does: the chart wires
 	// DGXC_TENANT_USER and DGXC_TENANT_PASSWORD from it only when told its name.
-	if cfg.NicoInfrastructure {
+	if cfg.hasTenantLogin() {
 		if err := e.applyTenantCredentials(ctx, kubeconfigPath, cfg.DGXCTenant); err != nil {
 			return err
 		}
@@ -787,7 +785,7 @@ func (e *Engine) Deploy(ctx context.Context, kubeconfigPath string, cfg Config) 
 	// Removed as soon as helm returns; the defer covers an early return or a panic.
 	defer removeEnvValuesFile()
 	cweArgs = append(cweArgs, envArgs...)
-	if cfg.NicoInfrastructure {
+	if cfg.hasTenantLogin() {
 		cweArgs = append(cweArgs, "--set-string", "secrets.dgxcTenantCredSecretName="+dgxcTenantSecret)
 	}
 	cweArgs = append(cweArgs, "--wait", "--timeout", helmTimeout.String())
@@ -802,7 +800,7 @@ func (e *Engine) Deploy(ctx context.Context, kubeconfigPath string, cfg Config) 
 
 	// The chart installed the release CRDs, so the manifests can be applied now,
 	// before the site cluster is created.
-	if cfg.NicoInfrastructure {
+	if cfg.ReleasesPath != "" {
 		if err := e.applyReleases(ctx, kubeconfigPath, cfg.ReleasesPath); err != nil {
 			return err
 		}
@@ -818,6 +816,14 @@ func (e *Engine) Deploy(ctx context.Context, kubeconfigPath string, cfg Config) 
 type TenantLogin struct {
 	User     string
 	Password string
+}
+
+// hasTenantLogin reports whether the deploy carries a node login for the
+// controller to render into a release. Without one the chart is not told the
+// Secret's name, so the controller starts without DGXC_TENANT_USER and
+// DGXC_TENANT_PASSWORD, which bootstrap inputs do not read.
+func (c Config) hasTenantLogin() bool {
+	return c.NicoInfrastructure && c.DGXCTenant.User != "" && c.DGXCTenant.Password != ""
 }
 
 // applyTenantCredentials applies the Secret secrets.dgxcTenantCredSecretName

@@ -94,7 +94,7 @@ NVKECTL_SPIRE_CA_CERT_FILE=/etc/nke/spire-ca.crt NVKECTL_SPIRE_CA_KEY_FILE=/etc/
   nvkectl bootstrap site -f sitespec.yaml
 ```
 
-With `infra.provider: nico` the bootstrap also reads the NICo token from the file `NVKECTL_NICO_CREDENTIALS` names, and the login it renders into every node from `NVKECTL_NODE_USER` and `NVKECTL_NODE_PASSWORD`; see [the CLI reference](../../cli/docs/sitespec.md#credential-handling).
+With `infra.provider: nico` the bootstrap also reads the NICo token from the file `NVKECTL_NICO_CREDENTIALS` names. When the control plane boots from the deprecated `infra.nico.controlPlane.release` instead of the bootstrap inputs, it also reads the login it renders into every node from `NVKECTL_NODE_USER` and `NVKECTL_NODE_PASSWORD`; see [the CLI reference](../../cli/docs/sitespec.md#credential-handling).
 
 Images from a private registry are pulled with nerdctl, so log in to the
 registry with `nerdctl login <registry>` before the bootstrap.
@@ -104,7 +104,7 @@ The controller stack install's credentials are listed in
 
 ## Validating the Site Spec
 
-`nvkectl validate sitespec` checks the file the way `bootstrap site` reads it, including the SPIRE CA variables `spire.upstreamCA` requires, and prints `valid`. All problems are reported together in one pass. With `infra.provider: nico`, what only the bootstrap host holds (the NICo token file, the node login, the release files, `spire.externalAddress`, and the https check on `infra.nico.remote.endpoint`) is reported but does not change the exit status, because the controller stack install runs this command on a host that lacks those inputs; add `--bootstrap-only` to fail on them instead.
+`nvkectl validate sitespec` checks the file the way `bootstrap site` reads it, including the SPIRE CA variables `spire.upstreamCA` requires, and prints `valid`. All problems are reported together in one pass. With `infra.provider: nico`, what only the bootstrap host holds (the NICo token file, the node login and the release files with the deprecated `release`, `spire.externalAddress`, and the https check on `infra.nico.remote.endpoint`) is reported but does not change the exit status, because the controller stack install runs this command on a host that lacks those inputs; add `--bootstrap-only` to fail on them instead.
 
 ```bash
 nvkectl validate sitespec -f sitespec.yaml

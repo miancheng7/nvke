@@ -1197,7 +1197,7 @@ func cweDeployConfig(inv *sitespec.SiteSpec, clusterName string, disableMTLS boo
 		return cfg, err
 	}
 	cfg.CAPNICo = access
-	if inv.IsNico() {
+	if inv.IsNico() && inv.Infra.Nico.UsesRelease() {
 		user, password, err := sitespec.NodeLoginFromEnv()
 		if err != nil {
 			return cfg, err
