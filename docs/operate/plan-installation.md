@@ -111,8 +111,6 @@ NVKE admits callers by group. Every admitted caller can call every endpoint unti
 | Workload cluster etcd encryption | Cluster creation | `etcdEncrypted` has no default. You can turn encryption on later, never off. |
 | Workload cluster API VIP | Cluster creation | Without one, the control plane has one node that you cannot scale, upgrade or replace. Adding a VIP means recreating the cluster. |
 | NICo identifiers | Cluster or node pool creation | A cluster's `orgID`, `siteID` and `vpcID`, and a node pool's `instanceTypeID`, InfiniBand partition and NVLink logical partition. |
-| Releases | When applied | `MachineImage`, `ClusterRelease` and `NodePoolRelease` resources are immutable. To change an image or its user data, publish a release with a new name. |
-
 ## Fill in your values
 
 Each placeholder has the same name on the page that uses it. Keep credentials in your secret store, not in this list.
@@ -143,8 +141,6 @@ Each placeholder has the same name on the page that uses it. Keep credentials in
 | Controller image reference | `<CONTROLLER_IMAGE>` | Bootstrap; Install without a release | |
 | Provisioned infrastructure provider image | `<PROVISIONED_PROVIDER_IMAGE>` | Bootstrap | |
 | Profile content image reference | `images.profiles` in the stack config | Install without a release | |
-| Node provisioning configuration files; see [Register node images for provisioning](build-node-images.md#register-the-image-for-provisioning) | `node-config/` | After Install | |
-
 ### NICo
 
 | Value | Placeholder | Used on | Your value |
@@ -185,7 +181,7 @@ The workload cluster pages name each cluster `<WORKLOAD_CLUSTER>`. [Create a wor
 | Pod and service networks, if not the defaults | `network.podCIDR`, `network.serviceCIDR` | |
 | CNI | `cniPlugin` | |
 | etcd encryption | `etcdEncrypted` | |
-| Releases for the control plane and the workers | `<CP_RELEASE>`, `<WORKER_RELEASE>` | |
+| iPXE script that boots the hosted node image; see [Write the bootstrap inputs](build-node-images.md#write-the-bootstrap-inputs) | `<IPXE_SCRIPT>` | |
 | Each node pool's name | `<POOL_NAME>` | |
 
 ## Verify

@@ -1,11 +1,11 @@
 # Manage node pools
 
-This page describes how to add, scale and delete the worker node pools of an NVIDIA Kubernetes Engine (NVKE) workload cluster, replace individual nodes, and control automatic node replacement (auto mode). You do these tasks after [Create a workload cluster](create.md), whenever the cluster's capacity or node configuration needs to change.
+This page describes how to add, scale and delete the worker node pools of an NVIDIA Kubernetes Engine (NVKE) workload cluster, change their bootstrap inputs, replace individual nodes, and control automatic node replacement (auto mode). You do these tasks after [Create a workload cluster](create.md), whenever the cluster's capacity or node configuration needs to change.
 
 ## Before you begin
 
 - You have completed [Configure an infrastructure provider: NICo](../operate/provider-nico.md) and [Create a workload cluster](create.md), and the cluster's status in `nvkectl get clusters` is `Provisioned`.
-- `nvkectl` points at your management plane, set with `nvkectl config set-site`. If API authentication is on, `nvkectl` uses an OpenID Connect (OIDC) kubeconfig, as described in [Secure the NVKE API](../operate/api-authentication.md). With that kubeconfig, `nvkectl get nodepoolreleases` and `nvkectl get kubeconfig` fail, because they read the management cluster's Kubernetes API, which does not accept your identity provider's tokens; the steps that use them give a `kubectl` alternative with the management cluster's admin kubeconfig, `<CLUSTER_NAME>.kubeconfig`.
+- `nvkectl` points at your management plane, set with `nvkectl config set-site`. If API authentication is on, `nvkectl` uses an OpenID Connect (OIDC) kubeconfig, as described in [Secure the NVKE API](../operate/api-authentication.md). With that kubeconfig, `nvkectl get kubeconfig` fails, because it reads the management cluster's Kubernetes API, which does not accept your identity provider's tokens; the steps that use it give a `kubectl` alternative with the management cluster's admin kubeconfig, `<CLUSTER_NAME>.kubeconfig`.
 - You have `curl` and `jq`. Listing nodes, deleting a node and changing auto-mode settings use the NVKE API directly, because `nvkectl` has no commands for them.
 - You know `<API_URL>`, the base address of the NVKE API without `/api`: `http://<MANAGEMENT_ADDRESS>:30080`, where `<MANAGEMENT_ADDRESS>` is the management cluster's API virtual IP address (VIP), or the node IP of a single-node management cluster. If API authentication is on, add `-H "Authorization: Bearer <TOKEN>"` to each `curl` command that calls `/api/`, where `<TOKEN>` is a JSON Web Token (JWT) from your identity provider, as described in [Secure the NVKE API](../operate/api-authentication.md).
 
@@ -30,7 +30,7 @@ This page describes how to add, scale and delete the worker node pools of an NVI
 
 ## Add a node pool
 
-A node pool is a group of worker nodes that share an NVIDIA Infra Controller (NICo) instance type, a node pool release and a Kubernetes version. A new pool takes the cluster's Kubernetes version.
+A node pool is a group of worker nodes that share an NVIDIA Infra Controller (NICo) instance type, bootstrap inputs and a Kubernetes version. A new pool takes the cluster's Kubernetes version.
 
 1. Find the values the pool needs.
 
@@ -41,7 +41,7 @@ A node pool is a group of worker nodes that share an NVIDIA Infra Controller (NI
    The output is the cluster ID. You also need:
 
    - The NICo instance type ID for the GPU machines, from NICo.
-   - The name of a node pool release you have published, which `nvkectl get nodepoolreleases` lists. With API authentication on, list them with `kubectl --kubeconfig <CLUSTER_NAME>.kubeconfig get nodepoolreleases` instead.
+   - The pool's iPXE script and first-boot commands, as described in [Write the bootstrap inputs](../operate/build-node-images.md#write-the-bootstrap-inputs). To reuse those of an existing pool, copy its `nico` block from `nvkectl get nodepools <POOL_NAME> --cluster <WORKLOAD_CLUSTER> -o yaml`.
    - The `vpcPrefixIDs` or `subnetIDs` for the pool's nodes. If the cluster already has a worker pool, copy them from it with `nvkectl get nodepools <POOL_NAME> --cluster <WORKLOAD_CLUSTER> -o yaml`. For a cluster created without `nodePools`, use the VPC prefix or subnet IDs you recorded in [Collect the NICo identifiers](../operate/provider-nico.md#collect-the-nico-identifiers).
 
 2. Write the node pool spec and save it as `pool.yaml`.
@@ -54,20 +54,25 @@ A node pool is a group of worker nodes that share an NVIDIA Infra Controller (NI
    recycleBudget: 1
    nico:
      instanceTypeID: <WORKER_INSTANCE_TYPE_ID>
-     release: <WORKER_RELEASE>
      vpcPrefixIDs:
        - <VPC_PREFIX_ID>
+     ipxeScript: |
+       <IPXE_SCRIPT>
+     preBootstrapCommands:
+       - DEBIAN_FRONTEND=noninteractive apt-get install -y nvke-kubeadm-distro-<K8S_VERSION>
+       - DEBIAN_FRONTEND=noninteractive apt-get install -y nvke-cni-ovn-images-<CNI_VERSION> nvke-cni-ovn-charts-<CNI_VERSION>
    ```
 
    - `<CLUSTER_ID>`: the cluster ID from step 1.
    - `name`: unique within the cluster, lowercase, and fixed once created.
    - `nodeNamePrefix`: nodes are named `<WORKLOAD_CLUSTER>-<nodeNamePrefix>-<NNNN>`, at most 63 characters in total.
    - `<WORKER_INSTANCE_TYPE_ID>`: the NICo instance type. It is fixed at creation; to change machine type, add a new pool.
-   - `<WORKER_RELEASE>`: the name of a node pool release.
    - `<VPC_PREFIX_ID>`: a NICo virtual private cloud (VPC) prefix. Give exactly one of `vpcPrefixIDs` (sites with native networking) or `subnetIDs`.
+   - `<IPXE_SCRIPT>`: your validated iPXE script, starting with `#!ipxe`.
+   - `<K8S_VERSION>`: the cluster's Kubernetes version, which the new pool takes, such as `1.37.4`. `<CNI_VERSION>`: the cluster's `cniVersion`, such as `2.4.2`. NVKE runs the commands as written.
    - `recycleBudget`: how many nodes auto mode may mark for replacement at once. See [Control automatic node replacement](#control-automatic-node-replacement).
 
-   Optional fields include `configProfile`, `sshKeyGroupIDs`, `systemReservedMemory` (default `16Gi`), `kubeReservedMemory` (default `2Gi`), `nodeLabels` and `nodeTaints`.
+   Optional fields include `bootstrapFiles`, `postBootstrapCommands`, `configProfile`, `sshKeyGroupIDs`, `systemReservedMemory` (default `16Gi`), `kubeReservedMemory` (default `2Gi`), `nodeLabels` and `nodeTaints`.
 
    - `nodeLabels` is a map of label keys to values, and `nodeTaints` a list of taints, each with a `key`, an optional `value` and an `effect` of `NoSchedule`, `PreferNoSchedule` or `NoExecute`. Both are fixed at creation.
    - They are applied to each node after it joins, before workloads can schedule on it. NVKE does not correct changes made to them outside NVKE afterwards, such as a label removed with `kubectl`.
@@ -81,7 +86,7 @@ A node pool is a group of worker nodes that share an NVIDIA Infra Controller (NI
    nvkectl create nodepool -f pool.yaml
    ```
 
-   The command prints `Node pool "gpu-workers-b" created` with the pool's ID and returns while provisioning continues. The API rejects the request if the name is already used in the cluster, if `instanceTypeID` or `release` is missing, or if the cluster's pod CIDR has no room for the requested nodes.
+   The command prints `Node pool "gpu-workers-b" created` with the pool's ID and returns while provisioning continues. The API rejects the request if the name is already used in the cluster, if `instanceTypeID` or `ipxeScript` is missing, or if the cluster's pod CIDR has no room for the requested nodes.
 
 4. Watch the nodes join.
 
@@ -136,13 +141,35 @@ update API.
    nvkectl patch nodepool <POOL_NAME> --cluster <WORKLOAD_CLUSTER> --patch 'desiredNodeCount: 8'
    ```
 
-   `desiredNodeCount` is the only field `nvkectl patch nodepool` accepts. The command prints `Node pool "<POOL_NAME>" patched` and returns. The API rejects a higher count if the cluster's pod CIDR has no room for the extra nodes.
+   The command prints `Node pool "<POOL_NAME>" patched` and returns. The API rejects a higher count if the cluster's pod CIDR has no room for the extra nodes.
 
 2. If you raised the count, watch the new nodes join as in [Add a node pool](#add-a-node-pool), step 4.
 
 3. If you lowered the count, delete the nodes you want to remove.
 
    Lowering `desiredNodeCount` removes only pending nodes that NVKE has not yet started to provision. NVKE does not remove running nodes, or nodes already waiting for a NICo machine, to meet a lower count. Choose the nodes to remove, then delete each one as in [Replace a node](#replace-a-node). NVKE does not replace a deleted node while the pool has at least `desiredNodeCount` nodes.
+
+## Change a node pool's bootstrap inputs
+
+1. Write the fields to change in `inputs.yaml`. A list you send replaces the pool's list, and `[]` clears it; fields you leave out keep their values.
+
+   ```yaml
+   nico:
+     postBootstrapCommands:
+       - <COMMAND>
+   ```
+
+   `<COMMAND>` is a shell command each new node runs on first boot, after `nvke-agent` starts. `nvkectl patch nodepool` also accepts `ipxeScript`, `bootstrapFiles` and `preBootstrapCommands`.
+
+2. Apply the patch.
+
+   ```bash
+   nvkectl patch nodepool <POOL_NAME> --cluster <WORKLOAD_CLUSTER> --patch-file inputs.yaml
+   ```
+
+   Nodes created after the change use the new inputs. Existing nodes keep theirs until they are replaced; see [Control automatic node replacement](#control-automatic-node-replacement).
+
+To change the Kubernetes version and the install command together, send both in one request, as in [Upgrade a worker node pool](upgrade.md#upgrade-a-worker-node-pool).
 
 ## Replace a node
 
@@ -195,7 +222,7 @@ Schedule the delete when the customer's disruption policy allows it.
 
 ## Control automatic node replacement
 
-Auto mode marks a pool's outdated nodes for replacement, a few at a time. It does not replace them. A node becomes outdated when you change the pool's node configuration, such as its release or Kubernetes version, after the node was built. Only nodes created after the change use the new configuration: NVKE does not replace a running node because its configuration is outdated. To upgrade a pool's Kubernetes version, see [Upgrade a workload cluster's Kubernetes version](upgrade.md#upgrade-a-worker-node-pool).
+Auto mode marks a pool's outdated nodes for replacement, a few at a time. It does not replace them. A node becomes outdated when you change the pool's node configuration, such as its bootstrap inputs or Kubernetes version, after the node was built. Only nodes created after the change use the new configuration: NVKE does not replace a running node because its configuration is outdated. To upgrade a pool's Kubernetes version, see [Upgrade a workload cluster's Kubernetes version](upgrade.md#upgrade-a-worker-node-pool).
 
 Auto mode works as follows:
 

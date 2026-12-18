@@ -1,6 +1,6 @@
 # Build and host node OS images
 
-Build a node OS image for NVIDIA Kubernetes Engine (NVKE), make its boot files available over HTTP(S), verify downloads, and register the image for provisioning. Build and host the image before preparing nodes; register it after installing the management plane.
+Build a node OS image for NVIDIA Kubernetes Engine (NVKE), make its boot files available over HTTP(S), verify downloads, and write the bootstrap inputs that boot workload-cluster nodes from it. Build and host the image before preparing nodes.
 
 The supported path is to build the node OS image from source and host it for
 your site. The prebuilt node images in GHCR, NVCR and the release CloudFront
@@ -25,7 +25,7 @@ The build writes `os-image/packer/output-non-fde/nvke-node-non-fde-ubuntu-<VERSI
 
 For a source-built EFI imager, see [Build qcow-imager.efi](../../os-image/efi/README.md#building) and its [compatibility limitations](../../os-image/efi/README.md#what-this-does-not-build). Its Makefile provides `make -C os-image/efi build-efi-x86` and `make -C os-image/efi build-efi-arm64`, which write `os-image/efi/output/x86_64/qcow-imager.efi` and `os-image/efi/output/aarch64/qcow-imager.efi`. Use an imager and script validated together for your NICo site; the source-built EFI is not interchangeable with the fleet imager.
 
-After building, [serve the boot artifacts over HTTP(S)](#serve-the-boot-artifacts-over-https), then [Prepare nodes](prepare-nodes.md) from the image. After installing the management plane, [register the image for provisioning](#register-the-image-for-provisioning).
+After building, [serve the boot artifacts over HTTP(S)](#serve-the-boot-artifacts-over-https), then [Prepare nodes](prepare-nodes.md) from the image. To boot workload-cluster nodes from it, [write the bootstrap inputs](#write-the-bootstrap-inputs).
 
 ## Serve the boot artifacts over HTTP(S)
 
@@ -91,9 +91,94 @@ sha256sum /tmp/nvke-qcow-imager.efi /tmp/nvke-node-non-fde-ubuntu-26.04.1-amd64.
 
 Compare the downloaded files' SHA-256 digests with the verified source artifacts before using them. Check every URL in an installer or chained-script flow in the same way. This checks network access and file integrity; a successful machine boot is still needed to validate firmware TLS support, imager compatibility, disk selection and first-boot user data.
 
-## Register the image for provisioning
+## Write the bootstrap inputs
 
-After you build and host a node OS image, register its boot instructions and first-boot settings with NVKE. This lets the management plane use that image when it provisions workload-cluster nodes. You do this after installing the management-plane services.
+The control plane and each node pool of a workload cluster carry their own boot instructions and first-boot setup, in four `nico` fields. You set them in the cluster spec when you [create a workload cluster](../workload-clusters/create.md), and in the request when you [add a node pool](../workload-clusters/node-pools.md#add-a-node-pool). Nothing is registered on the management cluster first.
+
+| Field | What it holds |
+|---|---|
+| `ipxeScript` | The script NICo runs to boot the machine, at most 16384 characters. It starts with a `#!ipxe` line of its own. |
+| `bootstrapFiles` | Optional. Files written on first boot, before any command runs. Each has a `path` and `content`, and optionally an `owner` and `permissions`. |
+| `preBootstrapCommands` | Optional. Shell commands that run in order on first boot, before NVKE starts `nvke-agent`. |
+| `postBootstrapCommands` | Optional. Shell commands that run in order after NVKE starts `nvke-agent`. |
+
+### Write the iPXE script
+
+`ipxeScript` boots a prebuilt disk image such as the reference QCOW2: it chainloads an EFI imager that downloads the QCOW2 from the URLs in [Serve the boot artifacts over HTTP(S)](#serve-the-boot-artifacts-over-https) and writes it to the machine's disk. Keep the imager's required parameters and NICo's cloud-init datasource in the script, and use an imager and script validated together for your NICo site. The [iPXE template used by end-to-end tests](../../controller/test/e2e/internal/nvke/nico_forge_ipxe.tmpl) shows the shape of such a script; it is not a validated customer procedure.
+
+The user data NVKE sends the node is a plain `#cloud-config` document with no `autoinstall` section, so the script must boot an image that runs cloud-init itself, not the Ubuntu installer ISO.
+
+NVKE fills in one value in the script before passing it to NICo: `{{ .DiskSelectionStrategy }}`, the node pool's `diskSelectionStrategy`, `smallest` or `largest`.
+
+### Write the first-boot files and commands
+
+NVKE writes `bootstrapFiles` and runs the commands exactly as you give them; it fills in no values. On the reference node image, `nvke-agent` and `spire-agent` are installed and enabled, and the Kubernetes and CNI packages are staged in a local package repository, as listed in [Prepare nodes](prepare-nodes.md). Install the Kubernetes package for the cluster's Kubernetes version, then the CNI packages for its `cniVersion`:
+
+```yaml
+nico:
+  ipxeScript: |
+    #!ipxe
+    <IPXE_SCRIPT>
+  bootstrapFiles:
+    - path: <FILE_PATH>
+      permissions: "0644"
+      content: |
+        <FILE_CONTENT>
+  preBootstrapCommands:
+    - DEBIAN_FRONTEND=noninteractive apt-get install -y nvke-kubeadm-distro-<K8S_VERSION>
+    - DEBIAN_FRONTEND=noninteractive apt-get install -y nvke-cni-ovn-images-<CNI_VERSION> nvke-cni-ovn-charts-<CNI_VERSION>
+```
+
+- `<IPXE_SCRIPT>`: the rest of your validated iPXE script.
+- `<FILE_PATH>` and `<FILE_CONTENT>`: a file your nodes need, or leave out `bootstrapFiles`.
+- `<K8S_VERSION>`: the Kubernetes version of the control plane or node pool, such as `1.37.4`. The image must stage that version.
+- `<CNI_VERSION>`: the cluster's `cniVersion`, such as `2.4.2`.
+
+On an image without `nvke-agent` or `spire-agent`, install them in `preBootstrapCommands` too: NVKE restarts both services after those commands.
+
+#### What NVKE adds to the user data
+
+NVKE builds each node's user data from your inputs and adds what the node needs to join:
+
+- The node's hostname, with `/etc/hosts` managed by cloud-init.
+- When the node uses SPIFFE: the SPIRE agent configuration in `/etc/spire-agent/agent.conf` and the management cluster's SPIRE trust bundle in `/etc/spire-agent/initial-trust-bundle.pem`. NVKE reads the trust bundle each time it creates a node, so the inputs carry no CA. The agent attests with the node's TPM; join-token attestation is not supported with bootstrap inputs.
+- The `nvke-agent` files, including `/etc/default/nke-agent`, which sets the agent's arguments and port.
+- A phone-home call to the NICo metadata service when cloud-init finishes.
+
+Files are written in this order: your `bootstrapFiles`, the SPIRE files, then the `nvke-agent` files. Commands run in this order: your `preBootstrapCommands`, a restart of `spire-agent` when the node uses SPIFFE, a restart of `nvke-agent`, your `postBootstrapCommands`, then `touch /run/cloud-init.done`.
+
+NVKE creates no login account. If you need one, create it in your files and commands.
+
+### Change the bootstrap inputs
+
+Change the inputs of a node pool with `nvkectl patch nodepool`, and those of the control plane with `nvkectl patch cluster` under `controlPlaneConfig.nico`. A list you send replaces the stored list, and `[]` clears it. On a node pool, nodes created after the change use the inputs; existing nodes keep theirs until they are replaced, as described in [Control automatic node replacement](../workload-clusters/node-pools.md#control-automatic-node-replacement). On the control plane, the change starts a rollout, which requires the cluster's `controlPlaneVIP`.
+
+The commands name the Kubernetes and CNI package versions, so when you change a Kubernetes version, send the new install command in the same request. [Upgrade a workload cluster's Kubernetes version](../workload-clusters/upgrade.md) shows the requests; `nvkectl patch nodepool` cannot change a pool's Kubernetes version.
+
+## Release-based provisioning (deprecated)
+
+The `release` field of `nico` is deprecated in favor of the bootstrap inputs above. Clusters and node pools that select a release keep working: scaling, node replacement and Kubernetes version changes resolve the release as before. This section covers publishing releases and moving off them.
+
+### Move a cluster or node pool to bootstrap inputs
+
+Clear `release` and set `ipxeScript` in the same request; add the files and commands the release's user data ran, without template values. For a node pool:
+
+```bash
+nvkectl patch nodepool <NODE_POOL> --cluster <WORKLOAD_CLUSTER> --patch-file pool-inputs.yaml
+```
+
+```yaml
+nico:
+  release: ""
+  ipxeScript: |
+    #!ipxe
+    <IPXE_SCRIPT>
+  preBootstrapCommands:
+    - DEBIAN_FRONTEND=noninteractive apt-get install -y nvke-kubeadm-distro-<K8S_VERSION>
+    - DEBIAN_FRONTEND=noninteractive apt-get install -y nvke-cni-ovn-images-<CNI_VERSION> nvke-cni-ovn-charts-<CNI_VERSION>
+```
+
+For the control plane, send the same `nico` block under `controlPlaneConfig` with `nvkectl patch cluster <WORKLOAD_CLUSTER> --patch-file cp-inputs.yaml`. The control plane rolls out, which requires the cluster's `controlPlaneVIP`. The API rejects clearing `release` without `ipxeScript`. To return to a release, send `release` with `ipxeScript: ""`, and `[]` for each of `bootstrapFiles`, `preBootstrapCommands` and `postBootstrapCommands` that is set.
 
 ### Before registering an image
 
@@ -241,7 +326,7 @@ These commands also use the management cluster's Kubernetes API. If the site's k
 kubectl --kubeconfig <MANAGEMENT_KUBECONFIG> get machineimages,clusterreleases,nodepoolreleases
 ```
 
-When you [create a workload cluster](../workload-clusters/create.md), set `controlPlaneConfig.nico.release` to the `ClusterRelease` name and `nodePools[].nico.release` to each worker pool's `NodePoolRelease` name. NVKE resolves the selected configuration to its `MachineImage`, renders that image's iPXE script and the configuration's user data, and passes them through CAPNICo to NICo for provisioning.
+To provision from these objects, set `controlPlaneConfig.nico.release` to the `ClusterRelease` name and `nodePools[].nico.release` to each worker pool's `NodePoolRelease` name, in place of `ipxeScript` and the other bootstrap inputs. NVKE resolves the selected configuration to its `MachineImage`, renders that image's iPXE script and the configuration's user data, and passes them through CAPNICo to NICo for provisioning.
 
 To change an image's boot instructions or a release's image reference or user data, create new objects under new names and select those releases for subsequent provisioning. These fields are immutable; uploading different bytes at an existing URL would bypass that versioning, so keep published artifact paths stable too.
 
@@ -254,8 +339,8 @@ nvkectl deprecate clusterrelease <RELEASE_NAME>
 nvkectl deprecate nodepoolrelease <RELEASE_NAME>
 ```
 
-Run the command for the release type you want to retire. The CLI updates its lifecycle metadata; do not edit `spec.lifecycle.deprecated` by hand. Existing clusters and node pools can still resolve a deprecated release for provisioning, scaling and Kubernetes version changes. To move one to a current release, change its release in an update request. Choose a current release when creating new clusters or pools. `MachineImage` has no deprecation command.
+Run the command for the release type you want to retire. The CLI updates its lifecycle metadata; do not edit `spec.lifecycle.deprecated` by hand. Existing clusters and node pools can still resolve a deprecated release for provisioning, scaling and Kubernetes version changes. To move one to a current release, change its release in an update request, or [move it to bootstrap inputs](#move-a-cluster-or-node-pool-to-bootstrap-inputs). `MachineImage` has no deprecation command.
 
 ## Next steps
 
-[Create a workload cluster](../workload-clusters/create.md) using the names you registered for its control-plane and worker nodes.
+[Create a workload cluster](../workload-clusters/create.md) with the bootstrap inputs for its control plane and worker node pools.

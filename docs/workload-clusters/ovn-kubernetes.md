@@ -49,14 +49,14 @@ The chart package installs the chart under `/etc/dgx/ovn-kubernetes`. Its NVKE v
 
 2. Use the resulting node image for the cluster's nodes.
 
-3. Install both packages during each node's first boot. In a `ClusterRelease` or `NodePoolRelease`, use the package names that NVKE renders from the cluster's selected CNI and version:
+3. Install both packages during each node's first boot. In the `nico.preBootstrapCommands` of the control plane and of each node pool, name the packages for the cluster's CNI version:
 
    ```yaml
-   runcmd:
-     - DEBIAN_FRONTEND=noninteractive apt-get install -y {{ .CNIImagePackage }} {{ .CNIChartsPackage }}
+   preBootstrapCommands:
+     - DEBIAN_FRONTEND=noninteractive apt-get install -y nvke-cni-ovn-images-<CNI_VERSION> nvke-cni-ovn-charts-<CNI_VERSION>
    ```
 
-   With OVN-Kubernetes `2.4.2`, the package names resolve to `nvke-cni-ovn-images-2.4.2` and `nvke-cni-ovn-charts-2.4.2`. For management-cluster nodes, [Prepare nodes](../operate/prepare-nodes.md#write-the-user-data) shows the same packages by their literal names.
+   `<CNI_VERSION>` is the cluster's `cniVersion`, such as `2.4.2`. NVKE runs the commands as written and does not fill in the version. For management-cluster nodes, [Prepare nodes](../operate/prepare-nodes.md#write-the-user-data) shows the same packages by their literal names.
 
 This default path needs no CNI registry access at runtime. The image package imports the image under the repository and tag recorded in the packaged values, so kubelet finds it in the local containerd image store.
 
@@ -70,7 +70,7 @@ Use this path when nodes install packages from your apt repository or must pull 
 
 NVKE deploys OVN-Kubernetes from the `nvke-cni-ovn-charts-<CNI_VERSION>` Debian package, so that package must be installed on the initial control-plane node regardless of how container images are delivered. You can produce and distribute the package through your existing build and apt-publishing process.
 
-The package source and build target live under `os-image/packages/cni-ovn/`. Whichever process you use, make the package available through an apt repository configured on the nodes before first-boot package installation. The OS profile examples use `{{ .CNIChartsPackage }}` and `{{ .CNIImagePackage }}`, so they work with any repository that provides those package names.
+The package source and build target live under `os-image/packages/cni-ovn/`. Whichever process you use, make the package available through an apt repository configured on the nodes before first-boot package installation. The install command in [Build the default artifacts](#build-the-default-artifacts) names the packages, so it works with any repository that provides those package names.
 
 > **Note:** Hosting the chart means hosting its Debian package. NVKE does not accept a Helm repository URL or OCI chart reference for OVN-Kubernetes.
 

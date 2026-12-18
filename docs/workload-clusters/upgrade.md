@@ -16,10 +16,21 @@ Upgrade an NVIDIA Kubernetes Engine (NVKE) workload cluster's control plane, the
 
    A control plane with one node needs `maxSurge: 1`: NVKE removes a control-plane node only while at least two are healthy.
 
-2. Set the target version.
+2. Set the target version, and the control plane's install command for it, in `upgrade.yaml`. The new nodes install the Kubernetes package that `preBootstrapCommands` names, so change both in one patch.
+
+   ```yaml
+   controlPlaneKubernetesVersion: "<K8S_VERSION>"
+   controlPlaneConfig:
+     nico:
+       preBootstrapCommands:
+         - DEBIAN_FRONTEND=noninteractive apt-get install -y nvke-kubeadm-distro-<K8S_VERSION>
+         - DEBIAN_FRONTEND=noninteractive apt-get install -y nvke-cni-ovn-images-<CNI_VERSION> nvke-cni-ovn-charts-<CNI_VERSION>
+   ```
+
+   `<CNI_VERSION>` is the cluster's `cniVersion`, such as `2.4.2`. The list replaces the stored one, so include every command the control plane runs. The node image must stage `<K8S_VERSION>`.
 
    ```bash
-   nvkectl patch cluster <WORKLOAD_CLUSTER> --patch 'controlPlaneKubernetesVersion: "<K8S_VERSION>"'
+   nvkectl patch cluster <WORKLOAD_CLUSTER> --patch-file upgrade.yaml
    ```
 
    Send one version change. Until `STATUS` shows `Upgrading`, a second one is checked against the new target, not the running version, and replaces it.
@@ -32,12 +43,16 @@ Upgrade an NVIDIA Kubernetes Engine (NVKE) workload cluster's control plane, the
 
 `<API_URL>` and the API token are described in [Manage node pools](node-pools.md). Upgrade the control plane first: the API rejects a pool version with a newer minor or major version than the control plane. An older version is accepted, so the same request rolls a pool back.
 
-1. Set the pool's version, and let NVKE add one new node. With `maxSurge: 0`, the default, the change adds no node.
+1. Set the pool's version and its install command for that version, and let NVKE add one new node. With `maxSurge: 0`, the default, the change adds no node.
 
    ```bash
    curl -X PATCH "<API_URL>/api/nodePools/<NODE_POOL_ID>" \
      -H 'Content-Type: application/json' \
-     -d '{"kubernetesVersion": "<K8S_VERSION>", "maxSurge": 1}'
+     -d '{"kubernetesVersion": "<K8S_VERSION>", "maxSurge": 1, "nico": {"preBootstrapCommands": [
+           "DEBIAN_FRONTEND=noninteractive apt-get install -y nvke-kubeadm-distro-<K8S_VERSION>",
+           "DEBIAN_FRONTEND=noninteractive apt-get install -y nvke-cni-ovn-images-<CNI_VERSION> nvke-cni-ovn-charts-<CNI_VERSION>"]}}'
    ```
+
+   NVKE applies the version and the commands to the same new nodes. The list replaces the pool's list, so include every command the pool runs. `nvkectl patch nodepool` cannot change the version.
 
 2. Replace the old nodes one at a time, as described in [Control automatic node replacement](node-pools.md#control-automatic-node-replacement). Delete an old node only after the new one is `Ready` on the new version.

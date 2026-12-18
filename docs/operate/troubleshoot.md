@@ -330,7 +330,7 @@ The install stops at the component that failed. Fix the cause and run the same c
 
 - **Symptom:** Nodes do not progress, and the management-plane log contains `resolving release "<NAME>"`.
 - **Cause:** The control plane must name an existing cluster release and each node pool an existing node pool release.
-- **Fix:** Check the names with `nvkectl get clusterreleases` and `nvkectl get nodepoolreleases`. Create the missing releases as in [Register the image for provisioning](build-node-images.md#create-the-objects-on-the-management-cluster), or delete the cluster and create it again with names that exist.
+- **Fix:** Check the names with `nvkectl get clusterreleases` and `nvkectl get nodepoolreleases`. Create the missing releases as in [Create the objects on the management cluster](build-node-images.md#create-the-objects-on-the-management-cluster), or delete the cluster and create it again with [bootstrap inputs](build-node-images.md#write-the-bootstrap-inputs).
 
 ### The cluster shows ProvisioningFailed
 

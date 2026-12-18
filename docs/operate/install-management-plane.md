@@ -232,6 +232,6 @@ It writes nodes, pods, events, Helm releases and the controller logs under `NVKE
 
 ## Next steps
 
-- [Build and host node OS images](build-node-images.md#register-the-image-for-provisioning) to register the image and releases the workload cluster nodes boot from.
+- [Build and host node OS images](build-node-images.md#write-the-bootstrap-inputs) to write the bootstrap inputs the workload cluster nodes boot from.
 - [Configure an infrastructure provider: NICo](provider-nico.md) to collect the NICo identifiers each workload cluster needs.
 - [Secure the NVKE API](api-authentication.md) before you give anyone else access to the API.
