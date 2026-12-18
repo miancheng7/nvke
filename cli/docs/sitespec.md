@@ -142,7 +142,7 @@ server there on NodePort 30081.
 
 The values reach a node only if the `ClusterRelease` in `infra.nico.releases`
 writes them: its `userDataTemplate` must carry the SPIRE `write_files` block in
-[What NVKE puts in the user data](../../docs/operate/build-node-images.md#what-nvke-puts-in-the-user-data),
+[What NVKE puts in the user data](../../docs/operate/node-releases.md#what-nvke-puts-in-the-user-data),
 which `examples/clusterrelease.yaml` does not. Without it the nodes never attest
 and the bootstrap waits until `--timeout`. That page describes the values the
 finished management cluster fills in. The bootstrap controller fills in others:

@@ -140,7 +140,7 @@ Install the other tools in the machine with its package manager and from each to
    nvkectl create nodepoolrelease -f releases/nodepoolrelease.yaml
    ```
 
-   The set is for your machine's architecture and boots mock-NICo's container nodes. Real hardware: [Register node images for provisioning](../operate/build-node-images.md#register-the-image-for-provisioning).
+   The set is for your machine's architecture and boots mock-NICo's container nodes. These are [node releases](../operate/node-releases.md), which are deprecated. Real hardware: [Use the image for workload-cluster nodes](../operate/build-node-images.md#use-the-image-for-workload-cluster-nodes).
 
 ## Create a workload cluster
 

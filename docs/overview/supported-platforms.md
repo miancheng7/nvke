@@ -14,7 +14,8 @@ In the Notes column, **Pinned** means NVKE builds, installs or stages exactly th
 | Workload cluster | 1.37.4 | `controlPlaneKubernetesVersion` is required and has no default. The API accepts any `X.Y.Z`, but nodes run only a version their node image carries. |
 | Control-plane upgrade | One minor version up, or a later patch release | Range. Downgrades and requests for the current version are rejected. The cluster must have an API endpoint (`controlPlaneConfig.loadBalancer.kubeVIP` or `controlPlaneConfig.loadBalancer.external`), and only one upgrade runs at a time. |
 | Worker node pool skew | Up to 3 minor versions behind the control plane | Range. Checked when you upgrade the control plane. A node pool update rejects a newer minor or major version than the control plane, and any version change while the control plane upgrades; it accepts an older version. A new node pool starts at the cluster's version. |
-| Upgrade target on NICo | The current release, with version injection | Changing the Kubernetes version does not change the release. New nodes use the release the cluster or node pool already has, so that release must set the Kubernetes version at provisioning time (`machine-init-kubernetes-version-injected: "true"`). |
+| Upgrade target on NICo | The Kubernetes package that `preBootstrapCommands` installs | Changing the Kubernetes version does not change what new nodes install. Send the new version and its install command, `nvke-kubeadm-distro-<K8S_VERSION>`, in the same request, as in [Upgrade a workload cluster's Kubernetes version](../workload-clusters/upgrade.md). |
+| Upgrade target on NICo with a [deprecated node release](../operate/node-releases.md) | The current release, with version injection | Changing the Kubernetes version does not change the release. New nodes use the release the cluster or node pool already has, so that release must set the Kubernetes version at provisioning time (`machine-init-kubernetes-version-injected: "true"`). |
 | OpenID Connect (OIDC) on a workload cluster | 1.30.0 or later | Range. Applies to `enableOidc` and `nvkeOIDCAuth`. |
 | Fleet-wide OIDC providers on a workload cluster | 1.34.0 or later | Range. Applies to `oidc.providers`. A cluster created on an earlier version gets none. |
 
@@ -59,7 +60,7 @@ The NVKE API and the site spec have no field to change a feature gate. The [Kube
 | SPIFFE Runtime Environment (SPIRE) agent | 1.14.1, with TPM plugin 1.9.0 | Pinned. Installed on the node image for TPM node attestation. |
 | Node agent (`nvke-agent`) | Built from the NVKE checkout used for the image | Installed and enabled on the node image. Listens on port 15005. |
 
-[Build the OS image](../../os-image/README.md#build-the-os-image) lists the build host requirements and Make targets; [Build and host node OS images](../operate/build-node-images.md) covers the build and HTTP(S) hosting. [Register node images for provisioning](../operate/build-node-images.md#register-the-image-for-provisioning) covers the management-cluster configuration.
+[Build the OS image](../../os-image/README.md#build-the-os-image) lists the build host requirements and Make targets; [Build and host node OS images](../operate/build-node-images.md) covers the build and HTTP(S) hosting. [Use the image for workload-cluster nodes](../operate/build-node-images.md#use-the-image-for-workload-cluster-nodes) covers booting workload-cluster nodes from the image.
 
 For NVKR's separate build route, see its [node image Definition](https://github.com/dsx-ai-factory/nvkr/blob/main/inputs/definitions/diagnostics/README.md).
 

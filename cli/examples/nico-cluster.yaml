@@ -12,11 +12,9 @@
 #     allocation against the instance type. An instance type with no allocation
 #     looks healthy and provisions nothing.
 #
-# Every UUID below is site-specific. Replace all of them. The release names are
-# placeholders too. `release` names one the site holds; publish it from
-# machineimage.yaml, clusterrelease.yaml and nodepoolrelease.yaml beside this
-# file. List what a site accepts with the API's /api/releases, which serves
-# every release that is not deprecated.
+# Every UUID below is site-specific. Replace all of them. The iPXE script URL is
+# a placeholder too: write the script and install commands as described in
+# docs/operate/build-node-images.md, "Use the image for workload-cluster nodes".
 #
 # The cluster's top-level `nico` or `infra` sets its provider, and the control
 # plane and every node pool must carry that same payload; any other is rejected.
@@ -52,7 +50,16 @@ controlPlaneConfig:
       - 00000000-0000-0000-0000-000000000000
     sshKeyGroupIDs:
       - 00000000-0000-0000-0000-000000000000
-    release: nke-260625-24.04-x86-fde
+    # Deprecated alternative: select a node release with release: <RELEASE_NAME>
+    # (see docs/operate/node-releases.md) and remove ipxeScript, bootstrapFiles,
+    # preBootstrapCommands and postBootstrapCommands. The API rejects a release
+    # combined with any of them.
+    ipxeScript: |
+      #!ipxe
+      chain https://boot.example.com/nvke-node.ipxe
+    preBootstrapCommands:
+      - DEBIAN_FRONTEND=noninteractive apt-get install -y nvke-kubeadm-distro-1.37.4
+      - DEBIAN_FRONTEND=noninteractive apt-get install -y nvke-cni-ovn-images-2.4.2 nvke-cni-ovn-charts-2.4.2
 
 nodePools:
   - name: worker
@@ -66,4 +73,13 @@ nodePools:
         - 00000000-0000-0000-0000-000000000000
       sshKeyGroupIDs:
         - 00000000-0000-0000-0000-000000000000
-      release: nke-260625-24.04-x86-fde
+      # Deprecated alternative: select a node release with release: <RELEASE_NAME>
+      # (see docs/operate/node-releases.md) and remove ipxeScript, bootstrapFiles,
+      # preBootstrapCommands and postBootstrapCommands. The API rejects a release
+      # combined with any of them.
+      ipxeScript: |
+        #!ipxe
+        chain https://boot.example.com/nvke-node.ipxe
+      preBootstrapCommands:
+        - DEBIAN_FRONTEND=noninteractive apt-get install -y nvke-kubeadm-distro-1.37.4
+        - DEBIAN_FRONTEND=noninteractive apt-get install -y nvke-cni-ovn-images-2.4.2 nvke-cni-ovn-charts-2.4.2

@@ -1,6 +1,6 @@
 # Build and host node OS images
 
-Build a node OS image for NVIDIA Kubernetes Engine (NVKE), make its boot files available over HTTP(S), verify downloads, and register the image for provisioning. Build and host the image before preparing nodes; register it after installing the management plane.
+Build a node OS image for NVIDIA Kubernetes Engine (NVKE), make its boot files available over HTTP(S), verify downloads, and write the bootstrap inputs that boot workload-cluster nodes from it. Build and host the image before preparing nodes.
 
 The supported path is to build the node OS image from source and host it for
 your site. The prebuilt node images in GHCR, NVCR and the release CloudFront
@@ -25,7 +25,7 @@ The build writes `os-image/packer/output-non-fde/nvke-node-non-fde-ubuntu-<VERSI
 
 For a source-built EFI imager, see [Build qcow-imager.efi](../../os-image/efi/README.md#building) and its [compatibility limitations](../../os-image/efi/README.md#what-this-does-not-build). Its Makefile provides `make -C os-image/efi build-efi-x86` and `make -C os-image/efi build-efi-arm64`, which write `os-image/efi/output/x86_64/qcow-imager.efi` and `os-image/efi/output/aarch64/qcow-imager.efi`. Use an imager and script validated together for your NICo site; the source-built EFI is not interchangeable with the fleet imager.
 
-After building, [serve the boot artifacts over HTTP(S)](#serve-the-boot-artifacts-over-https), then [Prepare nodes](prepare-nodes.md) from the image. After installing the management plane, [register the image for provisioning](#register-the-image-for-provisioning).
+After building, [serve the boot artifacts over HTTP(S)](#serve-the-boot-artifacts-over-https), then [Prepare nodes](prepare-nodes.md) from the image. To boot workload-cluster nodes from it, see [Use the image for workload-cluster nodes](#use-the-image-for-workload-cluster-nodes).
 
 ## Serve the boot artifacts over HTTP(S)
 
@@ -91,171 +91,65 @@ sha256sum /tmp/nvke-qcow-imager.efi /tmp/nvke-node-non-fde-ubuntu-26.04.1-amd64.
 
 Compare the downloaded files' SHA-256 digests with the verified source artifacts before using them. Check every URL in an installer or chained-script flow in the same way. This checks network access and file integrity; a successful machine boot is still needed to validate firmware TLS support, imager compatibility, disk selection and first-boot user data.
 
-## Register the image for provisioning
+## Use the image for workload-cluster nodes
 
-After you build and host a node OS image, register its boot instructions and first-boot settings with NVKE. This lets the management plane use that image when it provisions workload-cluster nodes. You do this after installing the management-plane services.
+The control plane and each node pool of a workload cluster carry their own boot instructions and first-boot setup, in four `nico` fields called the bootstrap inputs. You set them in the cluster spec when you [create a workload cluster](../workload-clusters/create.md), and in the request when you [add a node pool](../workload-clusters/node-pools.md#add-a-node-pool). To move a cluster or node pool off a [deprecated node release](node-releases.md), see [Move clusters and node pools to bootstrap inputs](move-to-bootstrap-inputs.md).
 
-### Before registering an image
-
-- You have completed the build, hosting and download checks above.
-- You have installed the management-plane services and configured a site with `nvkectl config set-site`. The site's kubeconfig can create configuration objects on the management cluster. [Install the management plane](install-management-plane.md) describes the install.
-- You have `nvkectl` on this host and a checkout of `nvke/` matching the software you installed.
-
-### Prepare the configuration files
-
-Create three YAML files that tell NVKE which hosted image to boot and what each node must do on first boot:
-
-| Resource | What it holds |
+| Field | What it holds |
 |---|---|
-| [`MachineImage`](../../cli/examples/machineimage.yaml) | Image metadata and boot instructions: operating system, architecture, build date, and an iPXE script pointing to the hosted boot files. The object stores no image bytes. |
-| [`ClusterRelease`](../../cli/examples/clusterrelease.yaml) | Control-plane node settings: a reference to the `MachineImage` and a cloud-init template to initialize each node. |
-| [`NodePoolRelease`](../../cli/examples/nodepoolrelease.yaml) | Worker node settings: a reference to the `MachineImage` and a cloud-init template to initialize each worker. |
+| `ipxeScript` | The script NICo runs to boot the machine, at most 16384 characters. It starts with a `#!ipxe` line of its own. |
+| `bootstrapFiles` | Optional. Files written on first boot, before any command runs. Each has a `path` and `content`, and optionally an `owner` and `permissions`. The API rejects `/etc/spire-agent/agent.conf` and `/etc/spire-agent/initial-trust-bundle.pem`, which NVKE writes. |
+| `preBootstrapCommands` | Optional. Commands run in order before the NVKE controller's [node bootstrap commands](#what-nvke-adds-to-the-user-data). |
+| `postBootstrapCommands` | Optional. Commands run in order after the NVKE controller's node bootstrap commands and before Kubernetes bootstrap. |
 
-A control-plane node pool resolves its `release` to a `ClusterRelease`, and a worker node pool to a `NodePoolRelease`. This example gives all three resources one name and uses that name as the `release`. The `MachineImage` spec and each release's `machineImageRef` and `machineInit` are immutable once applied: to change an image or its user data, create resources with new names. To deprecate a release, use the CLI commands in [Retire a node configuration](#retire-a-node-configuration).
+### Configure nodes to boot from the image
 
-Run the file-preparation commands below from the directory containing your `nvke/` checkout. The resulting `node-config/` directory holds the files you create on the management cluster below.
+`ipxeScript` boots a prebuilt disk image such as the reference QCOW2: it chainloads an EFI imager that downloads the QCOW2 from the URLs in [Serve the boot artifacts over HTTP(S)](#serve-the-boot-artifacts-over-https) and writes it to the machine's disk. Keep the imager's required parameters and NICo's cloud-init datasource in the script, and use an imager and script validated together for your NICo site. The [iPXE template used by end-to-end tests](../../test/e2e/internal/nvke/nico_forge_ipxe.tmpl) shows the shape of such a script; it is not a validated customer procedure.
 
-1. Copy the examples into a `node-config` directory.
+The user data NVKE sends the node is a plain `#cloud-config` document with no `autoinstall` section, so the script must boot an image that runs cloud-init itself, not the Ubuntu installer ISO.
 
-   ```bash
-   mkdir node-config
-   ```
+NVKE fills in one value in the script before passing it to NICo: `{{ .DiskSelectionStrategy }}`, the node pool's `diskSelectionStrategy`, `smallest` or `largest`.
 
-   ```bash
-   cp nvke/cli/examples/machineimage.yaml nvke/cli/examples/clusterrelease.yaml nvke/cli/examples/nodepoolrelease.yaml node-config/
-   ```
+NVKE compares the script's text, not the files its URLs point to. To change what nodes boot, publish the new image under a new URL and change `ipxeScript`, so the change marks existing nodes outdated; do not replace the bytes at an existing URL.
 
-2. Set the name. Replace `example-ubuntu-24.04-amd64` in `metadata.name` of all three files and in `spec.machineImageRef.name` of both releases with one name of your own, such as `example-ubuntu-26.04-amd64`.
+### Set up nodes on first boot
 
-3. Describe the image in `node-config/machineimage.yaml`.
-
-   | Field | Value |
-   |---|---|
-   | `spec.operatingSystem.family`, `spec.operatingSystem.version` | The distribution, such as `ubuntu` and `"26.04"` for the reference node image. |
-   | `spec.architecture` | `amd64` or `arm64`. |
-   | `spec.buildDate` | The date you built the image, as `YYYY-MM-DD`. |
-   | `spec.variant` | Optional. Distinguishes images built from the same operating system for another purpose, such as `fde`. |
-   | `spec.nico.ipxeScript` | The script NICo runs to boot the machine. It starts with a `#!ipxe` line of its own. |
-
-   The example's `ipxeScript` installs Ubuntu 24.04 from the installer ISO; replace its `boot.example.com` and `releases.example.com` URLs with hosts that your NICo machines reach. To boot the reference node image instead, `ipxeScript` must write the QCOW2 file to the machine's disk by chainloading an EFI imager that downloads and writes the QCOW2. Use an imager and script validated together for your NICo site. Publish the files and verify their URLs as described in [Serve the boot artifacts over HTTP(S)](build-node-images.md#serve-the-boot-artifacts-over-https).
-
-   The repository includes an end-to-end iPXE test template, but it does not provide a complete, validated customer provisioning procedure for this image. The hosting guide explains the template and the imager compatibility requirements.
-
-4. Write the first-boot user data in `spec.machineInit.userDataTemplate` of both releases. It starts with a cloud-init header such as `#cloud-config`, and it can reference the values in [What NVKE puts in the user data](#what-nvke-puts-in-the-user-data). In the example, replace the `apt.example.com` repository line with a command that adds an apt repository serving the NVKE node packages; NVKE publishes no such repository. A release for the reference node image installs the packages the image stages, as [Prepare nodes](prepare-nodes.md) does, and writes the SPIRE files shown below.
-
-5. Set the Kubernetes version annotations on both releases. Both are required.
-
-   | `machine-init-kubernetes-version-injected` | `machine-init-kubernetes-version` | Meaning |
-   |---|---|---|
-   | `"true"` | `""` | The template installs `nvke-kubeadm-distro-{{ trimPrefix .KubernetesVersion "v" }}`, so the release serves any Kubernetes version. |
-   | `"false"` | The version, such as `"1.37.4"` | The template installs one version, such as `nvke-kubeadm-distro-1.37.4`. |
-
-   Both annotations take the prefix `internal.nvke.nvidia.com/`. Changing a cluster's or node pool's Kubernetes version does not change its release: new nodes use the release it already has, so a release with `"false"` keeps installing its own version. The API rejects selecting a `"false"` release for a worker node pool when its version is a newer minor or major version than the control plane, and, while the control plane upgrades, when its version differs from the pool's version (for a new pool, the cluster's version).
-
-6. Confirm that no example host remains.
-
-   ```bash
-   grep -n 'example.com' node-config/*.yaml
-   ```
-
-   The command prints nothing when every placeholder host is replaced.
-
-The files hold `metadata` and `spec` only; `nvkectl` supplies the API version and kind when it publishes them. After checking the files, [create the objects on the management cluster](#create-the-objects-on-the-management-cluster), starting with `MachineImage` because both other objects reference it.
-
-#### What NVKE puts in the user data
-
-NVKE renders `userDataTemplate` as a Go template for each node it creates, with the `indent`, `quote` and `trimPrefix` functions. You reference the values below; NVKE fills them in.
-
-| Template value | What NVKE fills in |
-|---|---|
-| `{{ .Hostname }}` | The node's name. |
-| `{{ .Username }}`, `{{ .HashedPassword }}` | The node login account from `NVKECTL_NODE_USER` and `NVKECTL_NODE_PASSWORD`, with the password as a SHA-512 crypt hash. |
-| `{{ .Files }}` | The `nvke-agent` files to write with `write_files`, including `/etc/default/nke-agent`, which sets the agent's arguments and port. `{{ .NodeAgentPort }}` is the port alone. |
-| `{{ .KubernetesVersion }}` | The Kubernetes version of the cluster or node pool. |
-| `{{ .CNIImagePackage }}`, `{{ .CNIChartsPackage }}` | The CNI packages for the cluster's `cniPlugin` and `cniVersion`, such as `nvke-cni-ovn-images-2.4.2` and `nvke-cni-ovn-charts-2.4.2`. `{{ .OvnEnabled }}` is true for OVN-Kubernetes. |
-| `{{ .SpireServerAddress }}`, `{{ .SpireServerPort }}` | Where the node reaches the management cluster's SPIRE server: the management cluster's virtual IP address (VIP) from the site spec's `cluster.loadBalancer` or `cluster.controlPlaneVIP` address, otherwise its only node's IP address, and port `30440`. |
-| `{{ .TrustDomain }}`, `{{ .TrustBundle }}` | The management plane's SPIFFE trust domain, and the PEM trust bundle of the management cluster's SPIRE server. Empty when the node does not use SPIFFE. |
-
-`ipxeScript` is rendered the same way with one value, `{{ .DiskSelectionStrategy }}`: the node pool's `diskSelectionStrategy`, `smallest` or `largest`.
-
-NVKE reads the SPIRE server's current trust bundle each time it creates a node and passes it in `{{ .TrustBundle }}`, so the release carries no CA. A release for the reference node image writes the SPIRE values to the files the image reads on first boot. Indent the block to match the rest of your `write_files` list:
+NVKE writes `bootstrapFiles` and runs the commands exactly as you give them; it fills in no values. On the reference node image, `nvke-agent` and `spire-agent` are installed and enabled, and the Kubernetes and CNI packages are staged in a local package repository, as listed in [Prepare nodes](prepare-nodes.md). Install the Kubernetes package for the cluster's Kubernetes version, then the CNI packages for its `cniPlugin` and `cniVersion`; the example installs OVN-Kubernetes, the default, and a cluster with `cniPlugin: none` needs none:
 
 ```yaml
-write_files:
-  - path: /etc/nke/spire.env
-    permissions: "0600"
-    content: |
-      SPIRE_SERVER_ADDRESS={{ .SpireServerAddress }}
-      SPIRE_SERVER_PORT={{ .SpireServerPort }}
-      SPIRE_TRUST_DOMAIN={{ .TrustDomain }}
-  - path: /etc/nke/trust-bundle.pem
-    permissions: "0644"
-    content: |
-{{ indent 6 .TrustBundle }}
+nico:
+  ipxeScript: |
+    <IPXE_SCRIPT>
+  bootstrapFiles:
+    - path: <FILE_PATH>
+      permissions: "0644"
+      content: |
+        <FILE_CONTENT>
+  preBootstrapCommands:
+    - DEBIAN_FRONTEND=noninteractive apt-get install -y nvke-kubeadm-distro-<K8S_VERSION>
+    - DEBIAN_FRONTEND=noninteractive apt-get install -y nvke-cni-ovn-images-<CNI_VERSION> nvke-cni-ovn-charts-<CNI_VERSION>
 ```
 
-`indent 6` adds six spaces to each line of the bundle so that it sits under `content`. The image renders the SPIRE agent configuration from these files, and the agent attests with the node's TPM. The install turns SPIFFE on, so the management plane reaches `nvke-agent` over mutual TLS with a SPIFFE identity: a node whose SPIRE agent cannot attest never becomes reachable.
+- `<IPXE_SCRIPT>`: your validated iPXE script, starting with `#!ipxe`.
+- `<FILE_PATH>` and `<FILE_CONTENT>`: a file your nodes need, or leave out `bootstrapFiles`.
+- `<K8S_VERSION>`: the Kubernetes version of the control plane or node pool, such as `1.37.4`. The image must stage that version.
+- `<CNI_VERSION>`: the cluster's `cniVersion`, such as `2.4.2`.
 
-### Verify
+On an image without `nvke-agent` or `spire-agent`, install them in `preBootstrapCommands` too: NVKE restarts both services after those commands.
 
-Check each YAML file with `nvkectl` before creating an object.
+#### What NVKE adds to the user data
 
-```bash
-nvkectl create machineimage -f node-config/machineimage.yaml --dry-run=client
-```
+NVKE builds each node's user data from your inputs and adds what the node needs to join:
 
-The command prints the complete `MachineImage` manifest, with its API version and kind, and contacts no cluster. It checks document structure; the management cluster enforces required fields and value rules when you create the resource. Repeat it with the other two files:
+- The node's hostname, with `/etc/hosts` managed by cloud-init.
+- When the node uses SPIFFE: the SPIRE agent configuration in `/etc/spire-agent/agent.conf` and the management cluster's SPIRE trust bundle in `/etc/spire-agent/initial-trust-bundle.pem`. The agent attests with the node's TPM; join-token attestation is not supported for nodes that boot from `ipxeScript`.
+- The `nvke-agent` files, including `/etc/default/nke-agent`, which sets the agent's arguments and port.
+- A phone-home call to the NICo metadata service when cloud-init finishes.
 
-```bash
-nvkectl create clusterrelease -f node-config/clusterrelease.yaml --dry-run=client
-nvkectl create nodepoolrelease -f node-config/nodepoolrelease.yaml --dry-run=client
-```
+NVKE creates no login account. A node has only the accounts its image provides or your `bootstrapFiles` and commands create. `sshKeyGroupIDs` grants access to the NICo serial console, not an OS login.
 
-### Create the objects on the management cluster
-
-The YAML files become configuration objects when you create them on the management cluster. There are two separate steps:
-
-1. **Install the CRD schemas.** Follow [Install the management plane](install-management-plane.md). The NVKE controller chart installs the `MachineImage`, `ClusterRelease` and `NodePoolRelease` CustomResourceDefinitions by default (`releaseCRDs.install: true`). These define the cluster-scoped types in `internal.nvke.nvidia.com/v1`; they do not create entries for your images or node settings. If you disable that chart setting, you must install the schemas separately before creating your objects.
-
-2. **Create your objects.** After the install registers the site with `nvkectl config set-site`, use a site configuration whose kubeconfig can write these resources on the management cluster. From the directory containing your `node-config/` files, create the image first, then its control-plane and worker releases:
-
-   ```bash
-   nvkectl create machineimage -f node-config/machineimage.yaml
-   nvkectl create clusterrelease -f node-config/clusterrelease.yaml
-   nvkectl create nodepoolrelease -f node-config/nodepoolrelease.yaml
-   ```
-
-   `nvkectl` supplies `apiVersion` and `kind` and writes each object directly to the management cluster's Kubernetes API using the active site's kubeconfig. Each release's `spec.machineImageRef.name` must name an existing `MachineImage`; the CLI checks that reference before creating the release. These commands register metadata and boot instructions; they do not build, upload or download the image files.
-
-Confirm that the objects exist:
-
-```bash
-nvkectl get machineimages
-nvkectl get clusterreleases
-nvkectl get nodepoolreleases
-```
-
-These commands also use the management cluster's Kubernetes API. If the site's kubeconfig is configured only for NVKE API authentication, use the management cluster's admin kubeconfig instead, for example:
-
-```bash
-kubectl --kubeconfig <MANAGEMENT_KUBECONFIG> get machineimages,clusterreleases,nodepoolreleases
-```
-
-When you [create a workload cluster](../workload-clusters/create.md), set `controlPlaneConfig.nico.release` to the `ClusterRelease` name and `nodePools[].nico.release` to each worker pool's `NodePoolRelease` name. NVKE resolves the selected configuration to its `MachineImage`, renders that image's iPXE script and the configuration's user data, and passes them through CAPNICo to NICo for provisioning.
-
-To change an image's boot instructions or a release's image reference or user data, create new objects under new names and select those releases for subsequent provisioning. These fields are immutable; uploading different bytes at an existing URL would bypass that versioning, so keep published artifact paths stable too.
-
-### Retire a node configuration
-
-Use the CLI to deprecate a published control-plane or worker release:
-
-```bash
-nvkectl deprecate clusterrelease <RELEASE_NAME>
-nvkectl deprecate nodepoolrelease <RELEASE_NAME>
-```
-
-Run the command for the release type you want to retire. The CLI updates its lifecycle metadata; do not edit `spec.lifecycle.deprecated` by hand. Existing clusters and node pools can still resolve a deprecated release for provisioning, scaling and Kubernetes version changes. To move one to a current release, change its release in an update request. Choose a current release when creating new clusters or pools. `MachineImage` has no deprecation command.
+Files are written in this order: your `bootstrapFiles`, the SPIRE files, then the `nvke-agent` files. Commands run in this order: your `preBootstrapCommands`, the NVKE controller's node bootstrap commands (a restart of `spire-agent` when the node uses SPIFFE, then a restart of `nvke-agent`), your `postBootstrapCommands`, then `touch /run/cloud-init.done`.
 
 ## Next steps
 
-[Create a workload cluster](../workload-clusters/create.md) using the names you registered for its control-plane and worker nodes.
+[Create a workload cluster](../workload-clusters/create.md) with the bootstrap inputs for its control plane and worker node pools.

@@ -93,6 +93,11 @@ navigation:
             path: operate/debug-nicoidentity-credentials.md
           - page: Change a node pool's NVLink partition
             path: operate/change-nvlink-partition.md
+          - page: Move clusters and node pools to bootstrap inputs
+            path: operate/move-to-bootstrap-inputs.md
+          - page: Node releases (deprecated)
+            path: operate/node-releases.md
+            availability: deprecated
           - page: Migrating CRs to the internal.nvke.nvidia.com group
             path: operations/crd-group-migration.md
           - page: The NVKE label and annotation domain

@@ -38,7 +38,7 @@ NVKE provides that system as open-source software. With NVKE, you can:
 
 One NVKE installation manages a fleet of workload clusters inside a single AI factory. You start by bootstrapping a **management cluster** on nodes you prepare. `nvkectl` starts a temporary **seed cluster**, uses it to form the management cluster with kubeadm, and deletes it when bootstrap succeeds. The management cluster runs the **NVKE management plane**, the API and controllers that operate clusters, node pools, and nodes.
 
-When you create a **workload cluster**, the management plane requests machines from your **infrastructure provider**, NICo, through Cluster API. NICo provisions each machine from your node OS image, and the NVKE node agent (`nvke-agent`) on the machine runs kubeadm and installs the cluster's components. Nodes belong to **node pools** that share an instance type, a release and a Kubernetes version. Your customer receives a kubeconfig that they use to run `kubectl` with their cluster's Kubernetes API endpoint.
+When you create a **workload cluster**, the management plane requests machines from your **infrastructure provider**, NICo, through Cluster API. NICo provisions each machine from your node OS image, and the NVKE node agent (`nvke-agent`) on the machine runs kubeadm and installs the cluster's components. Nodes belong to **node pools** that share an instance type and a Kubernetes version. Your customer receives a kubeconfig that they use to run `kubectl` with their cluster's Kubernetes API endpoint.
 
 The diagram shows the NVKE product family, how it sits on NICo and your GPU machines, and which components talk to each other.
 
@@ -48,7 +48,7 @@ The diagram shows the NVKE product family, how it sits on NICo and your GPU mach
 |---|---|---|
 | **Build** | Build the node OS image, serve its boot files over HTTP(S), and publish component artifacts to your registries. Repeat for each Kubernetes version or security fix. | [Build and host node OS images](../operate/build-node-images.md) |
 | **Day 0: Bootstrap** | Prepare the management cluster's nodes, bootstrap the management cluster with `nvkectl`, and install the management plane. | [Bootstrap the management cluster](../operate/bootstrap-management-cluster.md) |
-| **Day 1: Configure** | Connect the management plane to NICo, turn on API authentication, and register the node images and releases that clusters use. | [Configure an infrastructure provider: NICo](../operate/provider-nico.md), [Secure the NVKE API](../operate/api-authentication.md) |
+| **Day 1: Configure** | Connect the management plane to NICo, turn on API authentication, and host the node images that clusters boot. | [Configure an infrastructure provider: NICo](../operate/provider-nico.md), [Secure the NVKE API](../operate/api-authentication.md) |
 | **Day 2: Run clusters** | Create workload clusters, give customers access, and install the accelerated runtime with [NVIDIA AI Cluster Runtime (AICR)](https://docs.nvidia.com/aicr). NVKE then carries out scaling, upgrades, node replacement and certificate renewal. | [Create a workload cluster](../workload-clusters/create.md), [Manage node pools](../workload-clusters/node-pools.md) |
 
 ## Who is responsible for what
