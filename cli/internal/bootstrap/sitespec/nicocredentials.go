@@ -70,8 +70,8 @@ func ReadNicoToken(path string) (string, error) {
 	return content, nil
 }
 
-// NodeLoginFromEnv reads the login rendered into every node CAPNICo creates
-// from NVKECTL_NODE_USER and NVKECTL_NODE_PASSWORD, trimmed. It names each one
+// NodeLoginFromEnv reads the login the controller renders into a release's
+// template from NVKECTL_NODE_USER and NVKECTL_NODE_PASSWORD, trimmed. It names each one
 // that is unset or holds a character the templates cannot carry, one problem
 // per line, applying the same rules as stackconfig.Config.CredentialsFromEnv, so the
 // bootstrap and the stack install accept the same login.

@@ -5,6 +5,7 @@ package sitespec
 
 import (
 	"encoding/json"
+	"errors"
 	"net/url"
 	"os"
 	"strconv"
@@ -70,8 +71,16 @@ type NicoInfra struct {
 	// Releases is a file, or a directory of files, holding the MachineImage and
 	// ClusterRelease manifests the bootstrap applies to the Kind cluster before
 	// it creates the site cluster. The controller resolves the control plane's
-	// release from them. Required.
+	// release from them. Required with ControlPlane.Release and refused without
+	// it. Deprecated with it, in favor of the control plane's bootstrap inputs.
 	Releases string `yaml:"releases,omitempty"`
+}
+
+// UsesRelease reports whether the control plane boots from a release rather
+// than from bootstrap inputs. Only a release needs the release manifests and
+// the node login the controller renders into the release's template.
+func (n *NicoInfra) UsesRelease() bool {
+	return n != nil && n.ControlPlane.Release != ""
 }
 
 // NicoRemote is an existing NICo.
@@ -227,8 +236,12 @@ func (v *validator) checkNico(n *NicoInfra) {
 		}
 	}
 	v.checkNicoControlPlane(n.ControlPlane)
-	if n.Releases == "" {
-		v.addf("%s is required: the controller resolves %s.release from the MachineImage and ClusterRelease manifests in it",
+	switch {
+	case n.UsesRelease() && n.Releases == "":
+		v.addf("%s is required with %s.release: the controller resolves the release from the MachineImage and ClusterRelease manifests in it",
+			pathNicoReleases, pathNicoControlPlane)
+	case !n.UsesRelease() && n.Releases != "":
+		v.addf("%s is only read with %s.release; remove it when the control plane boots from ipxeScript",
 			pathNicoReleases, pathNicoControlPlane)
 	}
 }
@@ -256,9 +269,29 @@ func (v *validator) checkNicoControlPlane(cp NicoControlPlane) {
 	case len(cp.VpcPrefixIDs) > 0 && len(cp.SubnetIDs) > 0:
 		v.addf("%s must set only one of vpcPrefixIDs and subnetIDs", cpPath)
 	}
-	if cp.Release == "" {
-		v.addf("%s.release is required", cpPath)
+	hasBootstrapLists := len(cp.BootstrapFiles) > 0 || len(cp.PreBootstrapCommands) > 0 || len(cp.PostBootstrapCommands) > 0
+	switch {
+	case cp.Release != "" && (cp.IpxeScript != "" || hasBootstrapLists):
+		v.addf("%s: release and the bootstrap inputs (ipxeScript, bootstrapFiles, preBootstrapCommands and postBootstrapCommands) are mutually exclusive",
+			cpPath)
+	case cp.Release == "" && cp.IpxeScript == "":
+		v.addf("%s requires ipxeScript, with optional bootstrapFiles, preBootstrapCommands and postBootstrapCommands, or the deprecated release",
+			cpPath)
+	case cp.IpxeScript != "":
+		if err := validateIpxeScript(cp.IpxeScript); err != nil {
+			v.addf("%s.ipxeScript %v", cpPath, err)
+		}
 	}
+}
+
+// validateIpxeScript checks an ipxeScript before the bootstrap creates anything.
+// The controller validates it in full when the bootstrap creates the cluster.
+func validateIpxeScript(script string) error {
+	script = strings.ReplaceAll(script, "\r\n", "\n")
+	if !strings.HasPrefix(script, "#!ipxe\n") {
+		return errors.New("must begin with a #!ipxe line of its own")
+	}
+	return nil
 }
 
 // checkNicoFiles checks that the files the NICo block names can be read,
@@ -272,16 +305,20 @@ func (v *validator) checkNicoFiles(inv *SiteSpec) {
 	v.checkBootstrapReleases(inv)
 }
 
-// checkNicoCredentials checks the file NVKECTL_NICO_CREDENTIALS names. It is not
-// part of the site spec, so only the commands that run the bootstrap look.
+// checkNicoCredentials checks the file NVKECTL_NICO_CREDENTIALS names, and the
+// node login when the control plane boots from a release, whose template the
+// controller renders the login into. Neither is part of the site spec, so only
+// the commands that run the bootstrap look.
 func (v *validator) checkNicoCredentials(inv *SiteSpec) {
 	if !inv.IsNico() {
 		return
 	}
 	v.checkNicoEndpointScheme(inv)
-	if _, _, err := NodeLoginFromEnv(); err != nil {
-		for _, problem := range strings.Split(err.Error(), "\n") {
-			v.addf("%s", problem)
+	if inv.Infra.Nico.UsesRelease() {
+		if _, _, err := NodeLoginFromEnv(); err != nil {
+			for _, problem := range strings.Split(err.Error(), "\n") {
+				v.addf("%s", problem)
+			}
 		}
 	}
 	path := NicoCredentialsPath()

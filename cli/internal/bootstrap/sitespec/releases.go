@@ -57,7 +57,7 @@ func releaseFiles(path string) ([]string, error) {
 // resolves both from its own API when it creates the first node, so a missing
 // one otherwise surfaces only after the bootstrap cluster is built.
 func (v *validator) checkBootstrapReleases(inv *SiteSpec) {
-	if !inv.IsNico() || inv.Infra.Nico == nil || inv.Infra.Nico.Releases == "" {
+	if !inv.IsNico() || !inv.Infra.Nico.UsesRelease() || inv.Infra.Nico.Releases == "" {
 		return
 	}
 	releases := inv.Infra.Nico.Releases

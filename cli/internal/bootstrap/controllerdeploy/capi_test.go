@@ -287,11 +287,11 @@ func TestDeploy_CWEAcceptsTheProviderPayloadTheBootstrapSends(t *testing.T) {
 }
 
 // TestDeploy_NicoGivesTheControllerTheTenantLoginAndReleases: the controller
-// refuses to render a node's user data without DGXC_TENANT_USER and
+// refuses to render a release's user data without DGXC_TENANT_USER and
 // DGXC_TENANT_PASSWORD, and cannot resolve the release without the release
-// manifests. So in nico mode the Secret exists before the controller installs,
-// the chart is told its name, the releases are applied after the chart, and none
-// of it is true in provisioned mode.
+// manifests. So in nico mode with a release the Secret exists before the
+// controller installs, the chart is told its name, the releases are applied
+// after the chart, and none of it is true in provisioned mode.
 func TestDeploy_NicoGivesTheControllerTheTenantLoginAndReleases(t *testing.T) {
 	runner := &fakeRunner{}
 	if err := New(runner, nil).Deploy(context.Background(), "/tmp/kubeconfig", nicoTestConfig(t)); err != nil {
@@ -325,16 +325,34 @@ func TestDeploy_NicoGivesTheControllerTheTenantLoginAndReleases(t *testing.T) {
 	}
 }
 
-// TestDeploy_NicoRefusesWithoutTheTenantLoginOrReleases: a nico Deploy that
+// TestDeploy_NicoBootstrapInputsNeedNoTenantLoginOrReleases: a control plane
+// that boots from bootstrap inputs has no release to resolve and no template to
+// render the login into, so the deploy applies neither the tenant Secret nor
+// release manifests, and does not name the Secret to the chart.
+func TestDeploy_NicoBootstrapInputsNeedNoTenantLoginOrReleases(t *testing.T) {
+	cfg := nicoTestConfig(t)
+	cfg.DGXCTenant = TenantLogin{}
+	cfg.ReleasesPath = ""
+	runner := &fakeRunner{}
+	if err := New(runner, nil).Deploy(context.Background(), "/tmp/kubeconfig", cfg); err != nil {
+		t.Fatalf("Deploy: %v", err)
+	}
+	for _, unwanted := range []string{"dgxcTenantCredSecretName", "nvkectl-tenant-credentials-", "-f /srv/releases"} {
+		if got := callIndex(runner, unwanted); got >= 0 {
+			t.Errorf("a bootstrap-inputs deploy ran %q (call %d)", unwanted, got)
+		}
+	}
+}
+
+// TestDeploy_NicoReleaseRefusesWithoutTheTenantLogin: a release Deploy that
 // would only fail at the first node, minutes later, fails at once.
-func TestDeploy_NicoRefusesWithoutTheTenantLoginOrReleases(t *testing.T) {
+func TestDeploy_NicoReleaseRefusesWithoutTheTenantLogin(t *testing.T) {
 	for name, tt := range map[string]struct {
 		mutate  func(*Config)
 		wantErr string
 	}{
 		"no tenant user":     {func(c *Config) { c.DGXCTenant.User = "" }, "Config.DGXCTenant"},
 		"no tenant password": {func(c *Config) { c.DGXCTenant.Password = "" }, "Config.DGXCTenant"},
-		"no releases":        {func(c *Config) { c.ReleasesPath = "" }, "Config.ReleasesPath"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			cfg := nicoTestConfig(t)
